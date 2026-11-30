@@ -4529,8 +4529,26 @@ function restY(gf, p, r) {
   [[gf.len, gf.wid], [gf.len, -gf.wid], [-gf.len, gf.wid], [-gf.len, -gf.wid]].forEach(([f, l], i) => { y = Math.max(y, gf.c[i] - f * tp - l * tr); });
   return y;
 }
+// two ground machines sunk into each other get eased apart (about 3 m/s), never left interlocked
+function unstick(v, r, dt) {
+  for (const o of vehicles.values()) {
+    if (o === v || !o.alive || !o.vis.g.visible || !(o.type === 'tank' || o.type === 'jeep' || o.type === 'moto' || o.type === 'gunner')) continue;
+    const rr = o.type === 'tank' ? 2.1 : o.type === 'moto' ? 1.0 : o.type === 'gunner' ? 1.2 : 1.5;
+    const dx = v.pos.x - o.pos.x, dz = v.pos.z - o.pos.z, d = Math.hypot(dx, dz), pen = r + rr - d;
+    if (pen <= 0.05) continue;
+    const ux = d > 0.01 ? dx / d : Math.sin(v.h + 1.57), uz = d > 0.01 ? dz / d : Math.cos(v.h + 1.57), step = Math.min(pen, 3 * dt);
+    const nx = v.pos.x + ux * step, nz = v.pos.z + uz * step;
+    if (H(nx, nz) > -1.4) { v.pos.x = nx; v.pos.z = nz; }
+  }
+}
+// already overlapping something (two machines rammed into each other, a remote one slid into us)? Then only
+// moves that do not go deeper are refused, so the machines can always back out or drive apart instead of locking up
 function blocked(x, z, r, self) {
-  for (const b of boxesIn(x - r, z - r, x + r, z + r)) if (Math.abs(x - b.x) < b.hx + r && Math.abs(z - b.z) < b.hz + r && b.y1 > H(x, z) + 0.5 && b.y0 < H(x, z) + 4) return true;
+  const sp = self && self.pos, cx = sp ? sp.x : x, cz = sp ? sp.z : z;
+  for (const b of boxesIn(x - r, z - r, x + r, z + r)) if (Math.abs(x - b.x) < b.hx + r && Math.abs(z - b.z) < b.hz + r && b.y1 > H(x, z) + 0.5 && b.y0 < H(x, z) + 4) {
+    const inNow = sp && Math.abs(cx - b.x) < b.hx + r && Math.abs(cz - b.z) < b.hz + r;
+    if (!inNow || Math.max(Math.abs(x - b.x) - b.hx, Math.abs(z - b.z) - b.hz) < Math.max(Math.abs(cx - b.x) - b.hx, Math.abs(cz - b.z) - b.hz) - 1e-3) return true;
+  }
   for (const o of vehicles.values()) {
     if (o === self || !o.vis.g.visible || o.type === 'plane' && o.air) continue;
     if (o.type === 'soldier') {
@@ -4541,11 +4559,13 @@ function blocked(x, z, r, self) {
         if (dd < r + 0.9 && Math.abs(self.speed) > 2 && now - (o.crushT || 0) > 1000) { o.crushT = now; hitVehicle(o, 'crush', o.pos); }
         continue;
       }
-      if (dd < r + 0.5) return true;
+      if (dd < r + 0.5 && !(sp && dd > Math.hypot(cx - o.pos.x, cz - o.pos.z) + 1e-3)) return true;
       continue;
     }
     const rr = o.type === 'ship' ? 0 : o.type === 'tank' ? 2.1 : o.type === 'plane' ? 4.5 : o.type === 'gunner' ? 1.2 : o.type === 'drone' ? 0 : o.type === 'icbm' ? 6 : o.type === 'moto' ? 1.0 : 1.5;
-    if (rr && Math.hypot(x - o.pos.x, z - o.pos.z) < r + rr) return true;
+    if (!rr) continue;
+    const dn = Math.hypot(x - o.pos.x, z - o.pos.z);
+    if (dn < r + rr && !(sp && dn > Math.hypot(cx - o.pos.x, cz - o.pos.z) + 1e-3)) return true;
   }
   return Math.abs(x) > MAP_X - 60 || z < -MAP_Z + 60 || z > MAP_Z;
 }
@@ -4626,6 +4646,7 @@ function driveGround(v, dt, frozen) {
   if (H(nx, nz) < -1.4) { v.speed = 0; warnText = 'ВОДА — ДАЛЬШЕ НЕ ПРОЕХАТЬ'; v.h = nh; }
   else if (blocked(nx, nz, r, v)) { v.speed *= -0.2; v.h = nh; }
   else { v.pos.x = nx; v.pos.z = nz; v.h = nh; }
+  unstick(v, r, dt);
   if (!v.jumpAir) slopePhysics(v, dt, r);
   const gf = groundFollow(v, v.pos.x, v.pos.z, tank ? 3.3 : moto ? 0.9 : 1.45, tank ? 1.45 : moto ? 0.7 : 1.1);
   if (MAP_ID === 'mars') marsJump(v, gf, dt);
@@ -5408,7 +5429,7 @@ function autoPhysics(v, dt, thr, steer) {
   const nh = wrap(v.h + turn * dt);
   const nx = v.pos.x + Math.sin(nh) * v.speed * dt, nz = v.pos.z + Math.cos(nh) * v.speed * dt;
   if (H(nx, nz) < -1.4) { v.speed = 0; v.h = nh; }
-  else if (blocked(nx, nz, 1.4, v)) { v.speed *= -0.2; v.h = nh; }
+  else if (blocked(nx, nz, 1.4, v)) { v.speed *= -0.2; v.h = nh; unstick(v, 1.4, dt); }
   else { v.pos.x = nx; v.pos.z = nz; v.h = nh; }
   slopePhysics(v, dt, 1.4);
   const gf = groundFollow(v, v.pos.x, v.pos.z, 1.45, 1.1);
@@ -5817,7 +5838,7 @@ function orderPhysics(v, dt, wantH, wantS) {
     const r = plane ? 6 : tank ? 1.9 : v.type === 'moto' ? 0.9 : v.type === 'icbm' ? 2.5 : 1.4;
     if (H(nx, nz) < -1.4 || blocked(nx, nz, r, v) || (plane && !freeFor(v, nx, nz, {}, 7))) { v.speed = plane ? 0 : v.speed * -0.2; v.h = nh; }    // a plane never rams anything (wings included)
     else { v.pos.x = nx; v.pos.z = nz; v.h = nh; }
-    if (!plane) slopePhysics(v, dt, r);
+    if (!plane) { unstick(v, r, dt); slopePhysics(v, dt, r); }
     const dims = plane ? [3, 2] : tank ? [3.3, 1.45] : v.type === 'moto' ? [0.9, 0.7] : v.type === 'icbm' ? [5, 1.8] : [1.45, 1.1];
     const gf = groundFollow(v, v.pos.x, v.pos.z, dims[0], dims[1]);
     if (plane) { v.air = false; v.p = gf.p * 0.5; v.r = gf.r * 0.5; v.pos.y = gf.hc + 1.6; }
