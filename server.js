@@ -25,10 +25,10 @@ const PORT = process.env.PORT || 3000;
 const MAX_PLAYERS = 16;
 const MATCH_TIME = 60 * 60;      // safety cap, seconds; normally a match ends when one side has no machines left
 const HP = { tank: 120, jeep: 50, plane: 70, ship: 260, gunner: 40, icbm: 90, drone: 8, soldier: 30, moto: 35 };
-const MACHINES = 15;             // per team; machine-gun posts, drones and foot soldiers don't count
+const MACHINES = 17;             // per team; machine-gun posts, drones and foot soldiers don't count
 const NOT_MACHINE = new Set(['gunner', 'drone', 'soldier']);
 const PFX = { soldier: 'a' };     // vid prefix (ship already uses 's')
-const SKIN_HP = { harley: 45, b2: 130 };   // the Harley survives one shotgun blast (a moto takes 35)
+const SKIN_HP = { harley: 45, b2: 130, heli: 95 };   // the Apache: armoured, but a Hellfire or two bring it down   // the Harley survives one shotgun blast (a moto takes 35)
 // repair hangar per base (team 0; team 1 mirrored in x): one machine at a time, 60 s, can be destroyed
 const HANGAR = { x: -1195, z: -75, hx: 18, hz: 15, hp: 120 };   // as tough as a tank
 const REPAIR_T = 60;
@@ -42,6 +42,8 @@ const LAYOUT = [
   // aircraft on the three arms of the E-shaped apron south of the runway, noses towards the runway
   ['plane', -1170, -345, 0], ['plane', -1050, -345, 0],
   ['plane', -1110, -345, 0, 'b2'],                      // B-2 Spirit: 80 bombs, invisible to ПВО
+  // AH-64D Apache attack helicopters on their own pads, out on the far side of the base from the runway
+  ['plane', -1430, 250, Math.PI / 2, 'heli'], ['plane', -1430, 205, Math.PI / 2, 'heli'],
   ['ship', -1260, 560, 0.25], ['ship', -1150, 590, 0.25],
   ['drone', -1185, 14, Math.PI / 2], ['drone', -1185, 22, Math.PI / 2],
   ['moto', -1235, 75, Math.PI / 2], ['moto', -1235, 90, Math.PI / 2],
@@ -73,8 +75,8 @@ function cleanName(n) {
   return n || 'Боец' + Math.floor(Math.random() * 90 + 10);
 }
 // Ледяной остров: the blue airfield is on the south side of its base and its harbour further south
-function iceBlueSpot(type, x, z) {
-  if (type === 'plane') return 120 - z;
+function iceBlueSpot(type, x, z, skin) {
+  if (type === 'plane' && skin !== 'heli') return 120 - z;       // the helipads stay where they are
   if (type === 'ship') return z + 260;
   if (type === 'gunner' && z > 300) return 490;          // the coastal gun, clear of the runway
   return z;
@@ -90,8 +92,8 @@ function makeVehicles(map) {
       count[ck] = (count[ck] || 0) + 1;
       const isle = map === 'ice' || map === 'storm';
       // blue mirrors red in x; on the island maps its airfield is also mirrored in z (planes then face the other way)
-      const sp = team === 0 ? { x, z, yaw } : { x: -x, z: isle ? iceBlueSpot(type, x, z) : z, yaw: isle && type === 'plane' ? Math.PI + yaw : -yaw };
-      vs.push({ vid: `${team}${skin === 'harley' ? 'h' : skin === 'b2' ? 'b' : skin ? 'l' : PFX[type] || type[0]}${count[ck]}`, team, type, skin: skin || null, n: count[ck], hp: SKIN_HP[skin] || HP[type], max: SKIN_HP[skin] || HP[type], alive: true, driver: null, ammo: type === 'icbm' ? 2 : 0, spent: false, spawn: sp, st: null, respawnAt: 0, lastHitBy: null, lastHitAt: 0 });
+      const sp = team === 0 ? { x, z, yaw } : { x: -x, z: isle ? iceBlueSpot(type, x, z, skin) : z, yaw: isle && type === 'plane' && skin !== 'heli' ? Math.PI + yaw : -yaw };
+      vs.push({ vid: `${team}${skin === 'harley' ? 'h' : skin === 'b2' ? 'b' : skin === 'heli' ? 'c' : skin ? 'l' : PFX[type] || type[0]}${count[ck]}`, team, type, skin: skin || null, n: count[ck], hp: SKIN_HP[skin] || HP[type], max: SKIN_HP[skin] || HP[type], alive: true, driver: null, ammo: type === 'icbm' ? 2 : 0, spent: false, spawn: sp, st: null, respawnAt: 0, lastHitBy: null, lastHitAt: 0 });
     }
   }
   return vs;
@@ -412,7 +414,7 @@ io.on('connection', socket => {
   socket.on('hit', h => {
     if (!room || room.state !== 'playing' || !h) return;
     const p = me(), v = room.vehicles.find(x => x.vid === h.vid);
-    if (!p || !v || v.team === p.team || Date.now() < room.startAt) return;
+    if (!p || !v || Date.now() < room.startAt) return;                  // friendly fire counts (no credit for it)
     const now = Date.now();
     p.hits = (p.hits || []).filter(t => now - t < 1000);
     if (p.hits.length >= 18) return;
@@ -449,7 +451,7 @@ io.on('connection', socket => {
     const p = me(); if (!p || !room || room.state !== 'playing') return;
     const now = Date.now(); if (now - (p.lockAt || 0) < 800) return; p.lockAt = now;
     const mv = myVehicle(), v = room.vehicles.find(x => x.vid === vid);
-    if (!mv || mv.type !== 'ship' || !v || !v.alive || v.team === p.team) return;
+    if (!mv || !(mv.type === 'ship' || mv.skin === 'heli') || !v || !v.alive || v.team === p.team) return;
     for (const id of [v.driver, v.gunner]) if (id) io.to(id).emit('lockwarn');
   });
   socket.on('avis', hidden => {
