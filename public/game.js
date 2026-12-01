@@ -3237,7 +3237,7 @@ function placeAnimals() {
 function setupAnimals() {
   const key = room.seed + ':' + room.map;
   if (animKey === key && animals.size) { syncAnimals(); return; }
-  clearAnimals(); animKey = key;
+  clearAnimals(); animKey = key; sendVis();
   if (!room.animals || !room.animals.length) return;
   if (!modelsDone) { modelWaiters.push(() => { if (inGame && animKey === key) { animKey = null; setupAnimals(); } }); return; }
   for (const ra of room.animals) { const a = makeAnimalObj({ id: ra.id, kind: ra.kind, grp: ra.grp, hp: ra.hp, max: ra.max, alive: ra.alive }); if (a) animals.set(a.id, a); }
@@ -3253,6 +3253,9 @@ function applyAnimalState(a, s, snap) {
   a.net = { x: s[1], z: s[2], yaw: s[3], spd: s[4], aim: s[5] || 0, t: performance.now() };
   if (snap) { a.pos.set(s[1], H(s[1], s[2]), s[2]); a.yaw = s[3]; a.spd = s[4]; }
 }
+// tell the server whether this game is on screen, so a minimised tab never ends up moving the animals
+const sendVis = () => socket.emit('avis', document.hidden);
+document.addEventListener('visibilitychange', sendVis); socket.on('connect', sendVis);
 socket.on('anst', list => { if (!inGame || animHost || !Array.isArray(list)) return; for (const s of list) { const a = animals.get(s[0]); if (a && a.alive) applyAnimalState(a, s, a.pos.distanceToSquared(_v1.set(s[1], a.pos.y, s[2])) > 2500); } });
 socket.on('admg', d => {
   const a = animals.get(d.id); if (!a) return; a.hp = d.hp;
@@ -3362,7 +3365,7 @@ function steer(a, ai, want, dt) {
 let animalMk = null;
 function updateAnimals(dt, now) {
   if (!animals.size) return;
-  animHost = !!room && room.hostId === myId && room.state === 'playing';
+  animHost = !!room && (room.animHost || room.hostId) === myId && room.state === 'playing';
   const cam = camera.position;
   for (const a of animals.values()) {
     if (a.alive) {

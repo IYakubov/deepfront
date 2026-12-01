@@ -98,7 +98,7 @@ function makeVehicles(map) {
 }
 function publicRoom(r) {
   return {
-    code: r.code, hostId: r.hostId, state: r.state, mode: 'team', map: r.map || 'valley', seed: r.seed, tickets: r.tickets,
+    code: r.code, hostId: r.hostId, animHost: r.animHost || null, state: r.state, mode: 'team', map: r.map || 'valley', seed: r.seed, tickets: r.tickets,
     timeLeft: r.endsAt && r.state === 'playing' ? Math.max(0, r.endsAt - Date.now()) : null,
     players: [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, away: !!p.away, vid: p.vid, kills: p.kills, deaths: p.deaths, dmg: Math.round(p.dmg) })),
     vehicles: r.vehicles.map(v => ({ vid: v.vid, team: v.team, type: v.type, skin: v.skin || null, n: v.n, hp: v.hp, max: v.max, alive: v.alive, ammo: v.ammo, spent: v.spent, driver: v.driver, gunner: v.gunner || null, auto: v.auto || null, spawn: v.spawn, st: v.st, })),
@@ -141,7 +141,14 @@ setInterval(() => {
     if (now - (r.lastActive || 0) > ROOM_KEEP) { clearInterval(r.tick); for (const p of r.players.values()) { clearTimeout(p.awayTimer); clearTimeout(p.seatTimer); } rooms.delete(r.code); console.log('room closed (idle 30 min)', r.code); }
   }
 }, 60000);
-function broadcastRoom(r) { io.to(r.code).emit('room', publicRoom(r)); }
+// who moves the animals: a player whose game is actually open on screen (a minimised tab or a locked phone
+// stops drawing frames, and the animals would freeze for everybody). Sticks with one player while it can.
+function pickAnimHost(r) {
+  const ok = p => p && !p.away && !p.hidden;
+  if (!ok(r.players.get(r.animHost))) { const p = [...r.players.values()].find(ok); r.animHost = p ? p.id : null; }
+  return r.animHost;
+}
+function broadcastRoom(r) { pickAnimHost(r); io.to(r.code).emit('room', publicRoom(r)); }
 function teamCount(r, t) { let n = 0; for (const p of r.players.values()) if (p.team === t) n++; return n; }
 function rebalance(r) {
   const a = teamCount(r, 0), b = teamCount(r, 1);
@@ -394,7 +401,7 @@ io.on('connection', socket => {
   });
   // animals: the host streams where they are; anyone may shoot them; the goose sniper's shot is checked here
   socket.on('anst', list => {
-    if (!room || room.state !== 'playing' || room.hostId !== socket.id || !Array.isArray(list) || !room.animals) return;
+    if (!room || room.state !== 'playing' || room.animHost !== socket.id || !Array.isArray(list) || !room.animals) return;
     const out = [];
     for (const s of list.slice(0, 64)) {
       if (!Array.isArray(s)) continue;
@@ -415,8 +422,14 @@ io.on('connection', socket => {
     io.to(room.code).emit('admg', { id: a.id, hp: a.hp, by: p.id });
     if (a.hp <= 0) { a.alive = false; a.st = null; io.to(room.code).emit('adead', { id: a.id, by: p.id }); broadcastRoom(room); }
   });
+  socket.on('avis', hidden => {
+    const p = me(); if (!p || !room) return;
+    p.hidden = !!hidden;
+    const before = room.animHost; pickAnimHost(room);
+    if (room.animHost !== before) broadcastRoom(room);
+  });
   socket.on('gfire', d => {
-    if (!room || room.state !== 'playing' || room.hostId !== socket.id || !d || !room.animals) return;
+    if (!room || room.state !== 'playing' || room.animHost !== socket.id || !d || !room.animals) return;
     const a = room.animals[d.g | 0], v = room.vehicles.find(x => x.vid === d.vid), now = Date.now();
     if (!a || a.kind !== 'goose' || !a.alive || now - a.lastFire < 2500 || !v || !v.alive || !(v.driver || v.gunner) || now < room.startAt) return;
     a.lastFire = now;
@@ -504,6 +517,7 @@ io.on('connection', socket => {
     // the player now answers to the new connection's id
     r.players.delete(old); p.id = nid; r.players.set(nid, p);
     if (r.hostId === old || !r.players.has(r.hostId) || r.players.get(r.hostId).away) r.hostId = nid;
+    if (r.animHost === old) r.animHost = nid;
     for (const v of r.vehicles) { if (v.driver === old) v.driver = nid; if (v.gunner === old) v.gunner = nid; if (v.auto === old) v.auto = nid; if (v.lastHitBy === old) v.lastHitBy = nid; }
     room = r; socket.join(r.code);
     cb && cb({ ok: true, code: r.code, id: nid, old, state: r.state });
