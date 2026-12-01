@@ -815,7 +815,7 @@ let roadZ = VALLEY_ROAD;
 // fixed town sites (the terrain is flattened under them; the same every match)
 const TOWN_PADS = TOWN_PADS_INIT();
 const inPad = (x, z, m = 0) => TOWN_PADS.some(p => Math.abs(x - p.x) < p.hx + m && Math.abs(z - p.z) < p.hz + m);
-const onBasePad = (x, z) => BASES.some(b => Math.hypot(x - b.x, z - b.z) < BASE_R + 15) || (Math.abs(x) > RWY.x0 - 50 && Math.abs(z - rwyZ(sideTeam(x))) < RWY.w + 25);
+const onBasePad = (x, z) => BASES.some(b => Math.hypot(x - b.x, z - b.z) < BASE_R + 15) || nearHelipad(x, z, 22) || (Math.abs(x) > RWY.x0 - 50 && Math.abs(z - rwyZ(sideTeam(x))) < RWY.w + 25);
 
 function buildWorld(seed) {
   if (world) { scene.remove(world.group); world.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
@@ -3491,19 +3491,22 @@ function updateAnimalMarker() {
   animalMk.querySelector('i').style.width = Math.max(0, Math.round(m.hp / m.max * 100)) + '%';
 }
 // ═══════════ AH-64D APACHE: attack helicopter (a plane with skin 'heli') ═══════════
-// Flies like a helicopter: W/S forward/back, A/D slide sideways, E climb, Q descend, the mouse turns it.
+// Flies like a helicopter: the mouse points the nose (turn and pitch), W pulls it along the nose (nose down = faster,
+// and it dives), S brakes / backs up, A/D slide sideways, E climbs, R descends.
 // Weapons where the real one has them: the 30 mm chain gun in the chin turret follows the sight (the mouse),
 // the two Hydra 70 rocket pods on the inner pylons fire along the nose, and the Hellfire rails on the outer
 // pylons launch anti-tank missiles that home on a target held in the sight for 1.5 s.
 const HELI = {
   S: 7.1,                                    // model units → metres (17.7 m rotor tip to tail, like the real AH-64D)
-  VF: 72, VB: 14, VS: 22, VUP: 11, VDN: 9,   // forward / back / sideways / climb / descent, m/s
+  VF: 70, VB: 14, VS: 22, VUP: 11, VDN: 9,   // forward / back / sideways / climb / descent, m/s (nose down: up to 1.7× VF)
+  PMIN: -0.55, PMAX: 0.4,                    // how far the mouse tips the nose down / up
   YAW: 1.5, LOAD_T: 30, HYDRA: 38, HELL: 8,
   GUN_RATE: 0.1, HYDRA_RATE: 0.16, HELL_RATE: 0.7,
 };
 const isHeli = v => !!v && v.skin === 'heli';
 // pads: two per base, out on the far side from the runway (team 1 mirrored in x)
 const HELIPADS = [[-1430, 250], [-1430, 205]];
+const nearHelipad = (x, z, m) => HELIPADS.some(([px, pz]) => Math.hypot(Math.abs(x) - Math.abs(px), z - pz) < 11 + m);
 // model points (model units, nose +x, left +z, up +y) → the vehicle's frame (nose +z, left +x, wheels at y = -1.9)
 const heliPt = (mx, my, mz) => new THREE.Vector3(-mz * HELI.S, (my + 0.3416) * HELI.S - 1.9, mx * HELI.S);
 DRESS.heli = function (v, col) {
@@ -3557,12 +3560,14 @@ function buildHelipads(team) {
   }
   return out;
 }
+// height gained or lost from flying with the nose tipped (level ±6° holds height)
+const pitchVy = v => { const p = Math.abs(v.p) < 0.1 ? 0 : v.p - Math.sign(v.p) * 0.1; return v.fs > 0 ? v.fs * Math.sin(p) * 0.45 : 0; };
 let heliGunT = 0, heliPodT = 0, heliRailT = 0;
 function driveHeli(v, dt, frozen) {
   const k = chatOpen ? {} : keys;
   const fw = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0);
   const st = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0);
-  const ud = (k.KeyE ? 1 : 0) - (k.KeyQ ? 1 : 0);
+  const ud = (k.KeyE ? 1 : 0) - (k.KeyR ? 1 : 0);
   const ground = Math.max(H(v.pos.x, v.pos.z), 0);
   // the turbines: they spool up with E and idle down when it sits on the ground with nothing pressed
   v.thr += ((v.air || ud > 0 ? 1 : 0.15) - v.thr) * Math.min(1, dt * (v.air ? 2 : 0.9));
@@ -3575,26 +3580,31 @@ function driveHeli(v, dt, frozen) {
     v.p += (gf.p - v.p) * Math.min(1, dt * 6); v.r += (gf.r - v.r) * Math.min(1, dt * 6);
     if (!frozen) v.h = wrap(v.h + Math.max(-0.7 * dt, Math.min(0.7 * dt, wrap(camYaw - v.h) * 2 * dt)));   // turns on its wheels, slowly
     if (H(v.pos.x, v.pos.z) < -0.5) return crashMine(v, 'water');
-    if (ud > 0 && v.thr > 0.75 && !frozen) { v.air = true; v.vy = 3; logMsg('Взлёт! <b>E</b> — вверх · <b>Q</b> — вниз · <b>WASD</b> — полёт · мышь — разворот и прицел'); }
+    if (ud > 0 && v.thr > 0.75 && !frozen) { v.air = true; v.vy = 3; logMsg('Взлёт! Мышь — нос (разворот, наклон) · <b>W</b> — тяга по носу · <b>S</b> — тормоз · <b>A/D</b> — вбок · <b>E</b> — вверх · <b>R</b> — вниз'); }
     else if (ud > 0) warnText = 'РАСКРУТКА ВИНТА ' + Math.round(v.thr / 0.75 * 100) + '%';
     else warnText = warnText || 'E — ВЗЛЁТ';
   } else {
-    // turn after the mouse; fly in the frame of the body
+    // the mouse flies it: the nose turns and tips after the sight
     if (!frozen) v.h = wrap(v.h + Math.max(-HELI.YAW, Math.min(HELI.YAW, wrap(camYaw - v.h) * 2.4)) * dt);
-    // close to the ground the descent eases off by itself (a gentle touch-down even with Q held)
+    const wantP = frozen ? 0 : Math.max(HELI.PMIN, Math.min(HELI.PMAX, camPitch + 0.08));
+    v.p += (wantP - v.p) * Math.min(1, dt * 2.6);
+    // close to the ground the descent eases off by itself (a gentle touch-down even with R held)
     const agl0 = v.pos.y - 1.9 - ground;
-    const tf = fw > 0 ? HELI.VF : fw < 0 ? -HELI.VB : 0, ts = st * HELI.VS, tv = ud > 0 ? HELI.VUP : ud < 0 ? -Math.min(HELI.VDN, 1.8 + Math.max(0, agl0) * 0.35) : 0;
-    v.fs = (v.fs || 0) + (tf - (v.fs || 0)) * Math.min(1, dt * (fw ? 0.55 : 0.8));
+    const dive = Math.max(0, -v.p) / -HELI.PMIN;                                           // 0 level … 1 nose fully down
+    const tf = fw > 0 ? HELI.VF * (1 + 0.7 * dive) : fw < 0 ? -HELI.VB : 0;
+    const ts = st * HELI.VS, tv = ud > 0 ? HELI.VUP : ud < 0 ? -Math.min(HELI.VDN, 1.8 + Math.max(0, agl0) * 0.35) : 0;
+    // W pulls along the nose; let go and it coasts to a hover; climbing nose-up bleeds speed
+    v.fs = (v.fs || 0) + (tf - (v.fs || 0)) * Math.min(1, dt * (fw > 0 ? 0.6 : fw < 0 ? 1.1 : 0.35));
+    if (v.p > 0 && v.fs > 0) v.fs -= Math.sin(v.p) * 9 * dt;
     v.ss = (v.ss || 0) + (ts - (v.ss || 0)) * Math.min(1, dt * 1.3);
     v.vy = (v.vy || 0) + (tv - (v.vy || 0)) * Math.min(1, dt * 2.2);
     v.speed = Math.hypot(v.fs, v.ss);
-    // the body tips the way it accelerates: nose down to go forward, rolls into a slide
-    v.p += ((-v.fs / HELI.VF) * 0.28 + (tf - v.fs) / HELI.VF * -0.12 - v.p) * Math.min(1, dt * 3);
-    v.r += ((v.ss / HELI.VS) * 0.32 + wrap(camYaw - v.h) * -0.15 - v.r) * Math.min(1, dt * 3);
+    v.r += ((v.ss / HELI.VS) * 0.32 + wrap(camYaw - v.h) * -0.2 - v.r) * Math.min(1, dt * 3);
     if (!frozen) {
-      v.pos.x += (Math.sin(v.h) * v.fs + right.x * v.ss) * dt;
-      v.pos.z += (Math.cos(v.h) * v.fs + right.z * v.ss) * dt;
-      v.pos.y += v.vy * dt;
+      const cp = Math.cos(v.p), pv = pitchVy(v);
+      v.pos.x += (Math.sin(v.h) * v.fs * cp + right.x * v.ss) * dt;
+      v.pos.z += (Math.cos(v.h) * v.fs * cp + right.z * v.ss) * dt;
+      v.pos.y += (v.vy + pv) * dt;                                                        // nose down + W: it dives (nose up: climbs)
     }
     if (v.pos.y > 1100) v.pos.y = 1100;
     if (Math.abs(v.pos.x) > MAP_X + 200 || Math.abs(v.pos.z) > MAP_Z + 250) warnText = 'ВЕРНИТЕСЬ В ЗОНУ БОЯ';
@@ -3606,14 +3616,14 @@ function driveHeli(v, dt, frozen) {
         v.pos.x -= (Math.sin(v.h) * v.fs + right.x * v.ss) * dt * 1.5; v.pos.z -= (Math.cos(v.h) * v.fs + right.z * v.ss) * dt * 1.5; v.fs *= -0.3; v.ss *= -0.3;
       }
     }
-    if (agl < 25 && v.vy < -5) warnText = 'ПОСАДКА: МЕДЛЕННО · Q — ВНИЗ ПЛАВНО';
+    if (agl < 30 && (v.vy + pitchVy(v)) < -8) warnText = 'ЗЕМЛЯ! НОС ВВЕРХ · R — ПЛАВНАЯ ПОСАДКА';
     if (agl <= 0) {
       // touching the ground: slow and level is a landing; fast or on a steep slope is a crash
       const gf = groundFollow(v, v.pos.x, v.pos.z, 5, 2);
       if (H(v.pos.x, v.pos.z) < -0.3) return crashMine(v, 'water');
-      if (v.vy < -7 || v.speed > 20 || Math.abs(gf.p) > 0.3 || Math.abs(gf.r) > 0.3) return crashMine(v, 'crash');
+      if (v.vy + pitchVy(v) < -7 || v.speed > 20 || Math.abs(gf.p) > 0.3 || Math.abs(gf.r) > 0.3) return crashMine(v, 'crash');
       v.pos.y = g2 + 1.9;
-      if (ud <= 0) { v.air = false; v.fs = v.ss = v.vy = 0; logMsg('Посадка'); }
+      if (ud <= 0) { v.air = false; v.fs = v.ss = v.vy = 0; v.p = gf.p; logMsg('Посадка'); }
       else v.vy = Math.max(v.vy, 0);
     }
   }
@@ -3627,7 +3637,7 @@ function driveHeli(v, dt, frozen) {
     // chain gun: the turret follows the sight, but only so far round (±110°) and down to 60° below the body
     if (mouseFire && heliGunT <= 0) {
       const rel = wrap(camYaw - v.h);
-      if (Math.abs(rel) < 1.92 && camPitch - v.p > -1.05 && camPitch - v.p < 0.2) {
+      if (Math.abs(rel) < 1.92 && camPitch - v.p > -1.05 && camPitch - v.p < 0.35) {
         heliGunT = HELI.GUN_RATE;
         const o = _v1.copy(v.vis.chin).applyMatrix4(M).clone();
         const dir = _v2.copy(aimPt).sub(o).normalize().clone();
@@ -3667,7 +3677,7 @@ function driveHeli(v, dt, frozen) {
   if (lockedOn) { lockSendT -= dt; if (lockSendT <= 0) { lockSendT = 1; socket.emit('lockon', lockVid); } } else lockSendT = 0;
   lockBeep -= dt;
   if (lockVid && lockBeep <= 0 && v.rk > 0) { audio.tone(lockedOn ? 1250 : 760, lockedOn ? 0.12 : 0.05, 0.035); lockBeep = lockedOn ? 0.16 : 0.32; }
-  if (mouseAlt && !keys.KeyQ && heliRailT <= 0 && !chatOpen && !frozen) {
+  if (mouseAlt && heliRailT <= 0 && !chatOpen && !frozen) {
     if (v.rk > 0) {
       heliRailT = HELI.HELL_RATE; v.rk--; v.railSide = 1 - (v.railSide || 0);
       v.vis.g.updateMatrixWorld(true);
@@ -3969,6 +3979,7 @@ function setupTowns(group, seed) {
           if (Math.abs(x) > MAP_X - 150 || z > coastZ(x) - 80) continue;
           const hit = (bx, bz, bhx, bhz) => Math.abs(x - bx) < hx + bhx + m && Math.abs(z - bz) < hz + bhz + m;
           if (sp.some(([px, pz]) => hit(px, pz, 14, 14))) continue;
+          if (HELIPADS.some(([px, pz]) => hit(teamX(team, px), pz, 30, 30))) continue;      // the helipads and the air over them
           if (corridors.some(([a0, a1, c0, c1]) => hit((a0 + a1) / 2, (c0 + c1) / 2, (a1 - a0) / 2, (c1 - c0) / 2))) continue;
           if (boxesIn(x - hx - m, z - hz - m, x + hx + m, z + hz + m).some(q => hit(q.x, q.z, q.hx, q.hz))) continue;
           if (world.samSites.some(q => hit(q.x, q.z, 16, 16)) || keep.some(q => hit(q[0], q[1], q[2], q[3]))) continue;
@@ -6422,7 +6433,7 @@ function takeControl(v, seat) {
   camTrans = 1; camTransAt = performance.now(); sniper = false;
   document.body.classList.remove('cmdv');
   $('cmdtip').style.display = 'none'; canvas.style.cursor = '';
-  centerMsg(vName(v).toUpperCase() + (mySeat ? ' · СТРЕЛОК' : ''), mySeat ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.skin === 'l9' ? 'WASD — ехать · мышь и клик — пулемёт · P — автопилот (точка на карте)' : v.skin === 'harley' ? 'WASD — ехать · мышь — прицел · клик — дробовик (после выстрела — прокрутка)' : v.type === 'moto' ? 'WASD — ехать · мышь и клик — пулемёт · второй игрок может сесть стрелком' : v.skin === 'heli' ? 'E — взлёт/вверх · Q — вниз · WASD — полёт · мышь — разворот и прицел · клик — пушка · Пробел — Hydra · ПКМ — Hellfire' : v.skin === 'b2' ? 'W — тяга · разгон и мышь вверх · клик / B — серия из 16 бомб · ПВО его не видит' : v.type === 'plane' && MAP_ID === 'mars' ? 'W — тяга: вертикальный взлёт · летит за мышью · тяга 0 — плавная посадка' : v.type === 'plane' ? 'W — тяга · разгон и мышь вверх' : v.type === 'gunner' ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.type === 'icbm' ? 'WASD — ехать · остановитесь и ПКМ — наведение ракеты' : v.type === 'drone' ? 'W — взлёт · летит за мышью · взрывается при ударе' : v.type === 'soldier' ? 'WASD — идти · Shift — бег · клик — огонь · ПКМ — прицел · R — перезарядка' : 'Колесо вниз — наверх, к выбору техники', 1500);
+  centerMsg(vName(v).toUpperCase() + (mySeat ? ' · СТРЕЛОК' : ''), mySeat ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.skin === 'l9' ? 'WASD — ехать · мышь и клик — пулемёт · P — автопилот (точка на карте)' : v.skin === 'harley' ? 'WASD — ехать · мышь — прицел · клик — дробовик (после выстрела — прокрутка)' : v.type === 'moto' ? 'WASD — ехать · мышь и клик — пулемёт · второй игрок может сесть стрелком' : v.skin === 'heli' ? 'Мышь — нос и прицел · W — тяга · S — тормоз · A/D — вбок · E — вверх · R — вниз · клик — пушка · Пробел — Hydra · ПКМ/Q — Hellfire' : v.skin === 'b2' ? 'W — тяга · разгон и мышь вверх · клик / B — серия из 16 бомб · ПВО его не видит' : v.type === 'plane' && MAP_ID === 'mars' ? 'W — тяга: вертикальный взлёт · летит за мышью · тяга 0 — плавная посадка' : v.type === 'plane' ? 'W — тяга · разгон и мышь вверх' : v.type === 'gunner' ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.type === 'icbm' ? 'WASD — ехать · остановитесь и ПКМ — наведение ракеты' : v.type === 'drone' ? 'W — взлёт · летит за мышью · взрывается при ударе' : v.type === 'soldier' ? 'WASD — идти · Shift — бег · клик — огонь · ПКМ — прицел · R — перезарядка' : 'Колесо вниз — наверх, к выбору техники', 1500);
   lockPointer();
 }
 function leaveVehicle(force) {
