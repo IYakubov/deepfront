@@ -697,13 +697,16 @@ function iceGrid() {
     mask = Math.max(Math.min(1, mask), smooth(1.0, 0.72, Rm)) * smooth(900 + (n3(x * 0.005, z * 0.005 + 9) - .5) * 200, 640, ax);
     if (mask > 0) h += Math.pow(mask, 0.9) * (190 + 480 * Math.pow(ridged(x * 0.0042, z * 0.0042), 1.6) * (0.55 + 0.7 * fbm(n3, x * 0.0038 + 3, z * 0.0038 - 4, 3)));
     // canyon floors
-    for (let ci = 0; ci < canyons.length; ci++) { const c = canyons[ci]; if (!inB(cbox[ci], x, z)) continue; const k = smooth(MAP_ID === 'storm' ? 72 : 90, 20, segDist(x, z + (n2(x * 0.011, z * 0.011 + 31) - .5) * 34, c)); /* shivering walls */ if (k > 0) h = lerp(h, Math.min(h, 38 + 8 * n2(x * 0.008, z * 0.008)), k); }
+    let kc = 0;
+    for (let ci = 0; ci < canyons.length; ci++) { const c = canyons[ci]; if (!inB(cbox[ci], x, z)) continue; const k = smooth(MAP_ID === 'storm' ? 72 : 90, 20, segDist(x, z + (n2(x * 0.011, z * 0.011 + 31) - .5) * 34, c)); /* shivering walls */ if (k > 0) { h = lerp(h, Math.min(h, 38 + 8 * n2(x * 0.008, z * 0.008)), k); kc = Math.max(kc, k); } }
     // flat bases and runways (same as the first map)
     let flat = 0;
     for (const b of BASES) flat = Math.max(flat, 1 - smooth(BASE_R + 50, BASE_R + 190, Math.hypot(x - b.x, z - b.z)));
     if (ax > RWY.x0 - 60 && ax < RWY.x1 + 60) flat = Math.max(flat, 1 - smooth(RWY.w + 50, RWY.w + 120, Math.abs(z - (x < 0 ? RWY.z : 120 - RWY.z))));    // runway + hangars
     if (ax > APRON.x0 - 70 && ax < APRON.x1 + 70) flat = Math.max(flat, apronFlat(x, z));     // the E-shaped apron
     h = lerp(h, BASE_Y, flat);
+    // canyon mouths: one long, even ramp from the base up to the canyon floor (~8°), the same on both sides
+    if (kc > 0 && ax > 600) h = lerp(h, BASE_Y + 36 * smooth(1020, 640, ax), kc);
     if (flat > 0.3) dc = Math.max(dc, 70 * flat);      // the runways never run into the sea
     // coast and sea
     if (dc < 60) h = lerp(h, 1.2, smooth(60, 0, dc));
@@ -1007,7 +1010,12 @@ function buildWorld(seed) {
     // barracks, fuel tanks, sandbag walls
     for (let i = 0; i < 3; i++) { block(bx - sx * 150, bz + 80 + i * 38, 14, 6, 30, mWall, BASE_Y); mk(new THREE.BoxGeometry(16, 1, 32), mRoof, bx - sx * 150, BASE_Y + 6.4, bz + 80 + i * 38); }
     for (let i = 0; i < 3; i++) { const fx = bx - sx * (40 + i * 18), fz = bz + 210; mk(new THREE.CylinderGeometry(7, 7, 10, 16), mWhite, fx, BASE_Y + 5, fz); addBox(fx, fz, 6, 6, BASE_Y + 10); }
-    for (const [ox, oz, w, d] of [[150, -140, 4, 50], [150, 235, 4, 50], [20, 290, 60, 4]]) block(bx + sx * ox, bz + oz, w, 2.4, d, M(0xa08f6a), BASE_Y);
+    for (const [ox, oz, w, d] of [[150, -140, 4, 50], [150, 235, 4, 50], [20, 290, 60, 4]]) {
+      // where the airfield is turned to the other side of the base, a wall would land on the runway: leave it out
+      const wx = bx + sx * ox, wz = bz + oz;
+      if (Math.abs(wz - rwyZ(team)) < RWY.w + 25 + d / 2 && Math.abs(wx) + w / 2 > RWY.x0 - 40) continue;
+      block(wx, wz, w, 2.4, d, M(0xa08f6a), BASE_Y);
+    }
     // garage sheds for tanks / jeeps
     mk(new THREE.BoxGeometry(30, 0.6, 100), mRoof, bx + sx * 115, BASE_Y + 7, bz + 30);
     for (const oz of [-20, 80]) mk(new THREE.CylinderGeometry(0.4, 0.4, 7, 6), mMetal, bx + sx * 115, BASE_Y + 3.5, bz + oz);
