@@ -43,7 +43,7 @@ input.txt:focus{border-color:var(--acc)}
 .modes button{flex:1;padding:12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--dim);font:700 11px Unbounded;letter-spacing:.12em;cursor:pointer}
 .modes button.on{background:rgba(227,165,60,.15);border-color:var(--acc);color:var(--txt)}
 .modes button:disabled{cursor:default}
-.maps{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:0 0 16px}
+.maps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:0 0 16px}
 .maps button{flex:1;display:flex;flex-direction:column;gap:4px;padding:8px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--dim);text-align:left;cursor:pointer;font:500 11px/1.35 system-ui,sans-serif}
 .maps button img{width:100%;aspect-ratio:1040/720;object-fit:cover;border-radius:8px;opacity:.75}
 .maps button b{font:700 12px Unbounded;letter-spacing:.06em;color:var(--txt)}
@@ -57,6 +57,28 @@ input.txt:focus{border-color:var(--acc)}
 .chip{font-size:12px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,.05);margin-bottom:6px;display:flex;justify-content:space-between;align-items:center}
 .chip.me{outline:1px solid rgba(227,165,60,.6)}
 .chip i{font-style:normal;font-size:9px;color:var(--acc);letter-spacing:.15em}
+.games{display:flex;flex-direction:column;gap:8px;max-height:276px;overflow:auto;margin:0 0 6px}
+.game{display:flex;align-items:center;gap:12px;padding:8px;border-radius:12px;border:1px solid var(--line);background:rgba(255,255,255,.04);cursor:pointer;transition:border-color .15s,background .15s}
+.game:hover{border-color:var(--acc);background:rgba(227,165,60,.08)}
+.game img{width:74px;aspect-ratio:1040/720;object-fit:cover;border-radius:8px;flex:none}
+.game .gi{flex:1;min-width:0}
+.game b{display:block;font:800 13px Unbounded;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.game small{display:block;margin-top:5px;font:500 10px Unbounded;letter-spacing:.1em;color:var(--dim);text-transform:uppercase}
+.game .st{font:700 9px Unbounded;letter-spacing:.14em;padding:5px 8px;border-radius:6px;text-transform:uppercase;white-space:nowrap}
+.st.wait{background:rgba(127,195,90,.14);color:var(--green)}
+.st.live{background:rgba(224,80,63,.14);color:#ff8a78}
+.game .go{font:800 10px Unbounded;letter-spacing:.12em;padding:10px 12px;border-radius:8px;background:var(--acc);color:#1a1a16;border:0;cursor:pointer}
+.game.live .go{background:rgba(255,255,255,.08);color:var(--txt);border:1px solid var(--line)}
+.nogames{font-size:11px;color:var(--dim);letter-spacing:.06em;padding:18px;text-align:center;border:1px dashed var(--line);border-radius:12px}
+.ghead{display:flex;justify-content:space-between;align-items:center;margin:26px 0 10px}
+.ghead label{margin:0}.ghead span{font-size:10px;color:var(--dim);letter-spacing:.15em}
+.namebox{display:flex;gap:8px}
+.namebox .dice{width:54px;flex:none;font-size:20px;padding:0}
+.gname{text-align:center;font:900 22px Unbounded;letter-spacing:.06em;margin:2px 0 14px}
+.gname small{display:block;font:600 9px Unbounded;letter-spacing:.3em;color:var(--dim);margin-bottom:6px}
+#newGame{position:fixed;inset:0;z-index:40;background:rgba(5,6,7,.6);display:none;align-items:center;justify-content:center}
+#newGame.on{display:flex}
+#newGame .card{width:min(480px,90vw);padding:26px 28px}
 .help{margin-top:18px;font-size:10px;color:var(--dim);line-height:1.9;letter-spacing:.04em}
 .credits{margin-top:12px;font-size:9px;color:var(--dim);line-height:1.7;opacity:.8}.credits a{color:var(--dim)}
 .help kbd{font:700 9px Unbounded;padding:2px 6px;border:1px solid var(--line);border-radius:4px;color:var(--txt);background:rgba(255,255,255,.05)}
@@ -189,7 +211,9 @@ body.cmdv #bottom{display:none}
     <div class="sub">танки · джипы · самолёты · корабли · мотоциклы · онлайн</div>
     <label>Позывной</label>
     <input id="name" class="txt" maxlength="14" placeholder="Ваше имя">
-    <div style="height:16px"></div>
+    <div class="ghead"><label>Открытые бои</label><span id="gCount"></span></div>
+    <div class="games" id="games"><div class="nogames">Загрузка…</div></div>
+    <div style="height:14px"></div>
     <button id="createBtn" class="btn" style="width:100%">Создать игру</button>
     <div class="or">ИЛИ ВОЙТИ ПО КОДУ</div>
     <div class="row">
@@ -203,9 +227,19 @@ body.cmdv #bottom{display:none}
   </div>
 </div>
 
+<!-- NEW BATTLE -->
+<div id="newGame"><div class="card">
+  <div class="small" style="text-align:left;margin-bottom:14px">Новая игра</div>
+  <label>Название боя</label>
+  <div class="namebox"><input id="gTitle" class="txt" maxlength="32" placeholder="Бой"><button class="btn ghost dice" id="gDice" title="Случайное название">🎲</button></div>
+  <div class="help" style="margin-top:10px">Можно оставить случайное, написать своё или стереть — тогда будет «Бой 1», «Бой 2»…</div>
+  <div class="row" style="margin-top:20px"><button class="btn ghost" id="gCancel">Отмена</button><button class="btn" id="gCreate" style="flex:1">Создать</button></div>
+</div></div>
+
 <!-- LOBBY -->
 <div id="lobby" class="screen noise">
   <div class="card" style="width:min(640px,94vw)">
+    <div class="gname" id="gname"></div>
     <div class="small">Код игры</div>
     <div class="codebig" id="codebig"></div>
     <div style="text-align:center;margin-top:10px"><button class="btn ghost" id="copyBtn" style="padding:9px 14px;font-size:10px">Скопировать ссылку</button></div>
@@ -228,7 +262,7 @@ body.cmdv #bottom{display:none}
       <b>Мотоцикл с коляской:</b> <kbd>WASD</kbd> ехать · <kbd>Клик</kbd> пулемёт; второй игрок команды может сесть в коляску стрелком — тогда один ведёт, другой стреляет. <b>Li L9:</b> <kbd>P</kbd> — автопилот: откроется карта, кликните куда ехать (или <kbd>Enter</kbd> — в тыл вражеской базы); машина сама на полной скорости едет туда в обход, через леса, и ждёт там, по пути уничтожая встречную технику (кроме кораблей); кликните на неё, чтобы снова взять управление. <b>Тревога:</b> сирена звучит, пока враг на вашей территории (от ближайшего к базе городка). <b>Ремонтный ангар:</b> заехать (танк, джип, мотоцикл, самолёт) и стоять — ремонт 60 с, по одной машине; враг может разрушить ангар. <b>FPV-дрон:</b> <kbd>W</kbd> взлёт и скорость · летит за мышью · взрывается об цель · батарея 100 с.<br>
       Уничтоженная техника не возвращается. Побеждает команда, у которой остались машины. ПВО баз сбивают вражеские самолёты. <kbd>Tab</kbd> счёт · <kbd>Enter</kbd> чат · <kbd>M</kbd> звук.
     </div>
-    <div class="credits">3D-модели с Sketchfab (уменьшены и оптимизированы для игры): «Fictional Cold War Tank» — æck (Sketchfab Standard) · <a href="https://sketchfab.com/3d-models/jet-fighter-ba8c9ca82b204222834997996dfc1e1e" target="_blank" rel="noopener">«Jet_fighter»</a> — Ameer Studio (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/japan-hybrid-warship-tosa-e3c25796f2354573852f73f6d9353e83" target="_blank" rel="noopener">«Japan Hybrid Warship Tosa»</a> — 全斗焕 (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/oshkosh-m-atv-reinvented-cd325a4d591841b1b66d86e94d55f40e" target="_blank" rel="noopener">«Oshkosh M-ATV Reinvented»</a> — valerij1987 (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7" target="_blank" rel="noopener">«FPV kamikaze drone»</a> — Kvasovich (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/ukrainian-soldier-94f74f6bdd994733a8a40c7ff088e12f" target="_blank" rel="noopener">«Ukrainian Soldier»</a> — doctortex (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/abandoned-town-game-ready-1fa127527711428a8fc95c4b85428217" target="_blank" rel="noopener">«Abandoned town game ready»</a> — Pasha (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/countryside-model-houses-c7b32778a53b44d59397aac2ee812a71" target="_blank" rel="noopener">«Countryside model houses»</a> — Zubrnice Open Air Museum (CC BY 4.0; also the ground texture) · <a href="https://sketchfab.com/3d-models/cws-m111-motorcycle-with-sidecar-7f2aa8c4349247e18bf648ad60f4dc70" target="_blank" rel="noopener">«CWS M111 motorcycle with sidecar»</a> — Museum of Engineering and Technology, Krakow (CC BY-NC-SA 4.0) · <a href="https://sketchfab.com/3d-models/lixiang-l9-2024-c1849ebdf7a54502b249526f88695cc9" target="_blank" rel="noopener">«Lixiang L9 2024»</a> — MattDoesBlender (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/fur-tree-41fa3210e50944eaa489c148e5e2ccc7" target="_blank" rel="noopener">«Fur Tree»</a> — Harri Jones (CC BY-SA 4.0) · <a href="https://sketchfab.com/3d-models/harley-davidson-fatboy-1990-9af6abea8cf04d169731749e6fd603bd" target="_blank" rel="noopener">«Harley Davidson Fatboy 1990»</a> — ProfMusanches (CC BY 4.0) · ружьё из <a href="https://sketchfab.com/3d-models/terminator-2-2ee705780b0540e1a87e2969e91e5442" target="_blank" rel="noopener">«Terminator 2»</a> — Sba Stuff (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/lowpoly-b2-spirit-bomber-2ab3be1422064393a70485ee26e84cbe" target="_blank" rel="noopener">«Lowpoly B2 Spirit bomber»</a> — SIpriv (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/023488-2050-overview-mars-hirise-e265eaaf29a54fcb91311c9021b2d235" target="_blank" rel="noopener">«023488_2050_overview_mars_hirise»</a> — OrganicComputer (CC BY 4.0; рельеф и снимок Марса) · <a href="https://sketchfab.com/3d-models/low-poly-spaceship-110-b8f3d810d55c431eb4f4533ba9592c77" target="_blank" rel="noopener">«Low Poly Spaceship 1/10»</a> — Duane's Mind (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/spaceship-6164a883f57f4f13938c3c5999bc0e1f" target="_blank" rel="noopener">«SpaceShip»</a> — JazOone (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/tank-shell-bullet-f3bf44d02cf64d669e4e44ae8b95e803" target="_blank" rel="noopener">«Tank Shell (bullet)»</a> — inether (CC BY-SA 4.0) · <a href="https://sketchfab.com/3d-models/golden-retriever-dog-3d-model-free-4d32f856099c4baca05da2da485c24c1" target="_blank" rel="noopener">«Golden Retriever Dog»</a> — iRahulRajput (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/dinosaur-38e1ae4d19cb417eb78a034ee7786e06" target="_blank" rel="noopener">«Dinosaur»</a> — MrTomas (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/goose-warrior-sniper-27c14d0a57994bcbb00c34b677b26736" target="_blank" rel="noopener">«Goose warrior sniper»</a> — David Glynch (CC BY 4.0)</div>
+    <div class="credits">3D-модели с Sketchfab (уменьшены и оптимизированы для игры): «Fictional Cold War Tank» — æck (Sketchfab Standard) · <a href="https://sketchfab.com/3d-models/jet-fighter-ba8c9ca82b204222834997996dfc1e1e" target="_blank" rel="noopener">«Jet_fighter»</a> — Ameer Studio (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/japan-hybrid-warship-tosa-e3c25796f2354573852f73f6d9353e83" target="_blank" rel="noopener">«Japan Hybrid Warship Tosa»</a> — 全斗焕 (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/oshkosh-m-atv-reinvented-cd325a4d591841b1b66d86e94d55f40e" target="_blank" rel="noopener">«Oshkosh M-ATV Reinvented»</a> — valerij1987 (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/fpv-kamikaze-drone-low-poly-87f5bbb5b08641b782bc084ddd4082a7" target="_blank" rel="noopener">«FPV kamikaze drone»</a> — Kvasovich (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/ukrainian-soldier-94f74f6bdd994733a8a40c7ff088e12f" target="_blank" rel="noopener">«Ukrainian Soldier»</a> — doctortex (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/abandoned-town-game-ready-1fa127527711428a8fc95c4b85428217" target="_blank" rel="noopener">«Abandoned town game ready»</a> — Pasha (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/countryside-model-houses-c7b32778a53b44d59397aac2ee812a71" target="_blank" rel="noopener">«Countryside model houses»</a> — Zubrnice Open Air Museum (CC BY 4.0; also the ground texture) · <a href="https://sketchfab.com/3d-models/cws-m111-motorcycle-with-sidecar-7f2aa8c4349247e18bf648ad60f4dc70" target="_blank" rel="noopener">«CWS M111 motorcycle with sidecar»</a> — Museum of Engineering and Technology, Krakow (CC BY-NC-SA 4.0) · <a href="https://sketchfab.com/3d-models/lixiang-l9-2024-c1849ebdf7a54502b249526f88695cc9" target="_blank" rel="noopener">«Lixiang L9 2024»</a> — MattDoesBlender (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/fur-tree-41fa3210e50944eaa489c148e5e2ccc7" target="_blank" rel="noopener">«Fur Tree»</a> — Harri Jones (CC BY-SA 4.0) · <a href="https://sketchfab.com/3d-models/harley-davidson-fatboy-1990-9af6abea8cf04d169731749e6fd603bd" target="_blank" rel="noopener">«Harley Davidson Fatboy 1990»</a> — ProfMusanches (CC BY 4.0) · ружьё из <a href="https://sketchfab.com/3d-models/terminator-2-2ee705780b0540e1a87e2969e91e5442" target="_blank" rel="noopener">«Terminator 2»</a> — Sba Stuff (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/lowpoly-b2-spirit-bomber-2ab3be1422064393a70485ee26e84cbe" target="_blank" rel="noopener">«Lowpoly B2 Spirit bomber»</a> — SIpriv (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/tank-shell-bullet-f3bf44d02cf64d669e4e44ae8b95e803" target="_blank" rel="noopener">«Tank Shell (bullet)»</a> — inether (CC BY-SA 4.0) · <a href="https://sketchfab.com/3d-models/golden-retriever-dog-3d-model-free-4d32f856099c4baca05da2da485c24c1" target="_blank" rel="noopener">«Golden Retriever Dog»</a> — iRahulRajput (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/dinosaur-38e1ae4d19cb417eb78a034ee7786e06" target="_blank" rel="noopener">«Dinosaur»</a> — MrTomas (CC BY 4.0) · <a href="https://sketchfab.com/3d-models/goose-warrior-sniper-27c14d0a57994bcbb00c34b677b26736" target="_blank" rel="noopener">«Goose warrior sniper»</a> — David Glynch (CC BY 4.0)</div>
   </div>
 </div>
 

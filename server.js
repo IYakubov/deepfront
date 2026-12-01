@@ -49,7 +49,7 @@ const LAYOUT = [
   ['gunner', -985, 40, Math.PI / 2], ['gunner', -1010, 215, Math.PI / 2], ['gunner', -1150, 405, 0],
 ];
 
-const MAPS = ['valley', 'ice', 'storm', 'mars'];
+const MAPS = ['valley', 'ice', 'storm'];
 // neutral animals: 20 dogs, six raptor packs (3, 4, 3, 3, 4, 3), 8 goose snipers. Nobody's side; the host's browser moves them.
 const ANIMAL_HP = { dog: 40, dino: 120, goose: 60 };
 const GOOSE_DMG = { soldier: 30, gunner: 20, moto: 15, jeep: 12, drone: 8, plane: 8, icbm: 5, tank: 4, ship: 3 };
@@ -98,7 +98,7 @@ function makeVehicles(map) {
 }
 function publicRoom(r) {
   return {
-    code: r.code, hostId: r.hostId, animHost: r.animHost || null, state: r.state, mode: 'team', map: r.map || 'valley', seed: r.seed, tickets: r.tickets,
+    code: r.code, title: r.title, hostId: r.hostId, animHost: r.animHost || null, state: r.state, mode: 'team', map: r.map || 'valley', seed: r.seed, tickets: r.tickets,
     timeLeft: r.endsAt && r.state === 'playing' ? Math.max(0, r.endsAt - Date.now()) : null,
     players: [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, away: !!p.away, vid: p.vid, kills: p.kills, deaths: p.deaths, dmg: Math.round(p.dmg) })),
     vehicles: r.vehicles.map(v => ({ vid: v.vid, team: v.team, type: v.type, skin: v.skin || null, n: v.n, hp: v.hp, max: v.max, alive: v.alive, ammo: v.ammo, spent: v.spent, driver: v.driver, gunner: v.gunner || null, auto: v.auto || null, spawn: v.spawn, st: v.st, })),
@@ -138,7 +138,7 @@ setInterval(() => {
   const now = Date.now();
   for (const r of rooms.values()) {
     if (online(r).length) { r.lastActive = now; continue; }
-    if (now - (r.lastActive || 0) > ROOM_KEEP) { clearInterval(r.tick); for (const p of r.players.values()) { clearTimeout(p.awayTimer); clearTimeout(p.seatTimer); } rooms.delete(r.code); console.log('room closed (idle 30 min)', r.code); }
+    if (now - (r.lastActive || 0) > ROOM_KEEP) { clearInterval(r.tick); for (const p of r.players.values()) { clearTimeout(p.awayTimer); clearTimeout(p.seatTimer); } rooms.delete(r.code); listSoon(); console.log('room closed (idle 30 min)', r.code); }
   }
 }, 60000);
 // who moves the animals: a player whose game is actually open on screen (a minimised tab or a locked phone
@@ -148,7 +148,25 @@ function pickAnimHost(r) {
   if (!ok(r.players.get(r.animHost))) { const p = [...r.players.values()].find(ok); r.animHost = p ? p.id : null; }
   return r.animHost;
 }
-function broadcastRoom(r) { pickAnimHost(r); io.to(r.code).emit('room', publicRoom(r)); }
+function broadcastRoom(r) { pickAnimHost(r); io.to(r.code).emit('room', publicRoom(r)); listSoon(); }
+// the open battles, for everyone on the main menu (a room shows while someone is actually connected to it)
+function gameList() {
+  return [...rooms.values()].filter(r => [...r.players.values()].some(p => !p.away)).map(r => ({
+    code: r.code, title: r.title, map: r.map || 'valley', n: r.players.size, max: MAX_PLAYERS, state: r.state,
+    mins: r.state === 'playing' && r.startAt ? Math.max(0, Math.floor((Date.now() - r.startAt) / 60000)) : 0,
+  })).sort((a, b) => (a.state === 'lobby' ? 0 : 1) - (b.state === 'lobby' ? 0 : 1) || b.n - a.n);
+}
+let listTimer = null;
+function listSoon() { if (!listTimer) listTimer = setTimeout(() => { listTimer = null; io.to('menu').emit('games', gameList()); }, 400); }
+setInterval(listSoon, 30000);
+// a battle's name: the one typed in, or «Бой N» with the first free number
+function battleTitle(t) {
+  t = String(t || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32);
+  if (t) return t;
+  const used = new Set([...rooms.values()].map(r => r.title));
+  let n = 1; while (used.has('Бой ' + n)) n++;
+  return 'Бой ' + n;
+}
 function teamCount(r, t) { let n = 0; for (const p of r.players.values()) if (p.team === t) n++; return n; }
 function rebalance(r) {
   const a = teamCount(r, 0), b = teamCount(r, 1);
@@ -217,6 +235,8 @@ function damage(r, v, dmg, by, pt, kind) {
 }
 
 io.on('connection', socket => {
+  // on the main menu until the player creates or joins a battle
+  socket.join('menu'); socket.emit('games', gameList());
   let room = null;
   const me = () => room && room.players.get(socket.id);
   const myVehicle = () => { const p = me(); return p && p.vid ? room.vehicles.find(v => v.vid === p.vid) : null; };
@@ -259,7 +279,8 @@ io.on('connection', socket => {
   socket.on('create', (d, cb) => {
     if (room) return cb && cb({ ok: false, err: 'Вы уже в комнате' });
     const code = newCode();
-    const r = { code, hostId: socket.id, players: new Map(), state: 'lobby', map: 'valley', seed: Math.floor(Math.random() * 1e9), tickets: [MACHINES, MACHINES], vehicles: makeVehicles(), hangars: makeHangars(), endsAt: null };
+    socket.leave('menu');
+    const r = { code, title: battleTitle(d && d.title), hostId: socket.id, players: new Map(), state: 'lobby', map: 'valley', seed: Math.floor(Math.random() * 1e9), tickets: [MACHINES, MACHINES], vehicles: makeVehicles(), hangars: makeHangars(), endsAt: null };
     r.lastActive = Date.now();
     rooms.set(code, r);
     const token = attach(r, d && d.name);
@@ -272,6 +293,7 @@ io.on('connection', socket => {
     if (!r) return cb && cb({ ok: false, err: 'Нет игры с кодом ' + code });
     if (r.players.size >= MAX_PLAYERS) return cb && cb({ ok: false, err: 'Комната заполнена' });
     if (room) return cb && cb({ ok: false, err: 'Вы уже в комнате' });
+    socket.leave('menu');
     const token = attach(r, d && d.name);
     if (!r.players.has(r.hostId) || r.players.get(r.hostId).away) r.hostId = socket.id;
     cb && cb({ ok: true, code, id: socket.id, token });
@@ -362,7 +384,7 @@ io.on('connection', socket => {
     const p = me(); if (!p || !room || room.state !== 'playing' || !Array.isArray(vids)) return;
     for (const vid of vids.slice(0, 40)) {
       const v = room.vehicles.find(x => x.vid === vid);
-      if (!v || !v.alive || v.team !== p.team || v.driver || (v.auto && v.auto !== socket.id) || !['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship'].includes(v.type)) continue;
+      if (!v || !v.alive || v.team !== p.team || v.driver || (v.auto && v.auto !== socket.id) || !['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship', 'drone'].includes(v.type)) continue;
       v.auto = socket.id;
     }
     broadcastRoom(room);
@@ -467,6 +489,12 @@ io.on('connection', socket => {
     damage(room, v, 40, null, null, 'sam');
   });
   // crashed / sank / abandoned in the air
+  // a drone flying under my orders blew up or fell
+  socket.on('acrash', (vid, how) => {
+    const v = room && room.vehicles.find(x => x.vid === vid);
+    if (!v || !v.alive || v.type !== 'drone' || v.auto !== socket.id || v.driver) return;
+    destroyVehicle(room, v, null, String(how || 'crash').slice(0, 10));
+  });
   socket.on('crash', how => {
     const v = myVehicle();
     if (!v || !room || v.driver !== socket.id) return;
@@ -514,7 +542,7 @@ io.on('connection', socket => {
   });
   socket.on('leaving', () => { const p = me(); if (p) p.leaving = true; });
   // the Leave button: out at once, seat freed
-  socket.on('leave', (d, cb) => { if (room) { const r = room; removePlayer(r, socket.id); socket.leave(r.code); room = null; } cb && cb(); });
+  socket.on('leave', (d, cb) => { if (room) { const r = room; removePlayer(r, socket.id); socket.leave(r.code); room = null; listSoon(); } socket.join('menu'); cb && cb(); });
   socket.on('rejoin', (d, cb) => {
     const r = rooms.get(String((d && d.code) || ''));
     const p = r && [...r.players.values()].find(q => q.token && q.token === (d && d.token));
@@ -527,7 +555,7 @@ io.on('connection', socket => {
     if (r.hostId === old || !r.players.has(r.hostId) || r.players.get(r.hostId).away) r.hostId = nid;
     if (r.animHost === old) r.animHost = nid;
     for (const v of r.vehicles) { if (v.driver === old) v.driver = nid; if (v.gunner === old) v.gunner = nid; if (v.auto === old) v.auto = nid; if (v.lastHitBy === old) v.lastHitBy = nid; }
-    room = r; socket.join(r.code);
+    room = r; socket.join(r.code); socket.leave('menu');
     cb && cb({ ok: true, code: r.code, id: nid, old, state: r.state });
     io.to(r.code).emit('rejoined', { old, id: nid, name: p.name });
     broadcastRoom(r);

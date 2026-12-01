@@ -95,23 +95,45 @@ function saveName() { try { localStorage.setItem('wf_name', nameIn.value.trim())
 function showScreen(id) {
   for (const s of ['menu', 'lobby', 'pause', 'result']) $(s).classList.toggle('on', s === id);
 }
-$('createBtn').onclick = () => {
-  audio.unlock(); saveName();
-  socket.emit('create', { name: nameIn.value }, r => {
+// battle names: a random one is offered, the dice rolls another; an empty name becomes «Бой N» on the server
+const BATTLE_NAMES = ['Железный шторм', 'Стальной рассвет', 'Красная линия', 'Операция «Полярная ночь»', 'Последний рубеж', 'Огненная дуга', 'Ледяной кулак',
+  'Операция «Буря»', 'Гром над долиной', 'Ночной прорыв', 'Чёрный перевал', 'Операция «Цитадель»', 'Стальной кулак', 'Танковый клин', 'Небесный щит',
+  'Операция «Багратион»', 'Пылающий горизонт', 'Северный ветер', 'Холодная сталь', 'Раскалённый металл', 'Бронированный кулак', 'Огненный рассвет',
+  'Операция «Тайфун»', 'Каменный мост', 'Волчья стая', 'Тихий берег', 'Операция «Молот»', 'Пепел и сталь', 'Кровавый закат', 'Высота 312',
+  'Операция «Гроза»', 'Удар на рассвете', 'Стальной горизонт', 'Огненный вал', 'Операция «Лавина»', 'Последний патрон', 'Чёрный дождь',
+  'Операция «Кобра»', 'Полночный штурм', 'Граница огня', 'Мёртвая петля', 'Операция «Сокол»', 'Броня и пламя', 'Дорога ярости'];
+let lastName = '';
+const rollName = () => { let n; do n = BATTLE_NAMES[Math.floor(Math.random() * BATTLE_NAMES.length)]; while (n === lastName); return (lastName = n); };
+$('createBtn').onclick = () => { $('gTitle').value = rollName(); $('newGame').classList.add('on'); setTimeout(() => $('gTitle').select(), 30); };
+$('gDice').onclick = () => { $('gTitle').value = rollName(); $('gTitle').focus(); };
+$('gCancel').onclick = () => $('newGame').classList.remove('on');
+$('gTitle').addEventListener('keydown', e => { if (e.key === 'Enter') $('gCreate').click(); if (e.key === 'Escape') $('gCancel').click(); });
+$('gCreate').onclick = () => {
+  audio.unlock(); saveName(); $('newGame').classList.remove('on');
+  socket.emit('create', { name: nameIn.value, title: $('gTitle').value }, r => {
     if (!r.ok) return $('err').textContent = r.err;
     myId = r.id; keepToken({ code: r.code, token: r.token }); history.replaceState(null, '', '?code=' + r.code); showScreen('lobby');
   });
 };
-function doJoin() {
+function doJoin(direct) {
   audio.unlock(); saveName();
-  const code = digitCode();
+  const code = typeof direct === 'string' ? direct : digitCode();
   if (code.length !== 6) return $('err').textContent = 'Введите 6-значный код';
   socket.emit('join', { code, name: nameIn.value }, r => {
     if (!r.ok) return $('err').textContent = r.err;
     myId = r.id; keepToken({ code: r.code, token: r.token }); history.replaceState(null, '', '?code=' + r.code); showScreen('lobby');
   });
 }
-$('joinBtn').onclick = doJoin;
+$('joinBtn').onclick = () => doJoin();
+// open battles, live from the server while on the main menu
+socket.on('games', list => {
+  if (!Array.isArray(list)) return;
+  const MAP_NAME = Object.fromEntries(MAP_LIST.map(m => [m.id, m.name]));
+  $('gCount').textContent = list.length ? list.length + ' ' + (list.length % 10 === 1 && list.length % 100 !== 11 ? 'игра' : [2, 3, 4].includes(list.length % 10) && ![12, 13, 14].includes(list.length % 100) ? 'игры' : 'игр') : '';
+  $('games').innerHTML = list.length ? list.map(g => `<div class="game ${g.state === 'playing' ? 'live' : ''}" data-code="${g.code}"><img src="maps/${MAP_NAME[g.map] ? g.map : 'valley'}.jpg?v=${ASSET_V}d" alt=""><div class="gi"><b>${esc(g.title || 'Бой')}</b><small>${esc(MAP_NAME[g.map] || '')} · ${g.n} / ${g.max}${g.state === 'playing' ? ' · ' + g.mins + ' мин' : ' игроков'}</small></div><span class="st ${g.state === 'playing' ? 'live' : 'wait'}">${g.state === 'playing' ? 'идёт бой' : 'в лобби'}</span><button class="go">Войти</button></div>`).join('')
+    : '<div class="nogames">Пока нет открытых боёв — создайте свой</div>';
+  $('games').querySelectorAll('.game').forEach(el => el.onclick = () => doJoin(el.dataset.code));
+});
 $('copyBtn').onclick = () => {
   const link = location.origin + location.pathname + '?code=' + room.code;
   (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(
@@ -137,6 +159,7 @@ function me() { return room && room.players.find(p => p.id === myId); }
 function renderLobby() {
   if (!room) return;
   $('codebig').innerHTML = room.code.split('').map(c => `<b>${c}</b>`).join('');
+  $('gname').innerHTML = '<small>БОЙ</small>' + esc(room.title || '');
   $('pcode').textContent = room.code;
   $('mTeam').classList.toggle('on', room.mode === 'team');
   $('mFfa').classList.toggle('on', room.mode === 'ffa');
@@ -545,17 +568,10 @@ const MAP_LIST = [
   { id: 'valley', name: 'Долина', desc: 'Холмы, городки и море на юге' },
   { id: 'ice', name: 'Ледяной остров', desc: 'Зима, горы в центре, ущелья для полётов под ПВО' },
   { id: 'storm', name: 'Ночной шторм', desc: 'Ночь, ливень и молнии; горный лабиринт; без кораблей' },
-  { id: 'mars', name: 'Марс', desc: 'Низкая гравитация — прыжки с холмов; космолёты и космо-дроны; без кораблей и B-2' },
 ];
 // ── Mars: the ground is a real HiRISE height model (baked to a 10 m grid, maps/mars_h.bin) ──
 const MARS = { h: null, GX: 411, GZ: 311, SX: 4100, SZ: 3100, ref: [0, 0] };
-fetch('maps/mars_h.bin?v=' + ASSET_V).then(r => r.arrayBuffer()).then(buf => {
-  const dv = new DataView(buf), mn = dv.getFloat32(0, true), mx = dv.getFloat32(4, true), n = MARS.GX * MARS.GZ, h = new Float32Array(n);
-  for (let j = 0; j < n; j++) h[j] = mn + dv.getUint16(8 + j * 2, true) / 65535 * (mx - mn);
-  MARS.h = h;
-  // each base sits at the local ground level of its own side: average around both bases
-  for (const t of [0, 1]) { let s = 0, c = 0; const b = BASES[t]; for (let dz = -250; dz <= 250; dz += 25) for (let dx = -250; dx <= 250; dx += 25) { s += marsRaw(b.x + dx, b.z - 150 + dz); c++; } MARS.ref[t] = s / c; }
-}).catch(e => console.warn('mars height map', e));
+// (the Mars map has been retired; MARS.h stays empty)
 function marsRaw(x, z) {
   const gx = Math.max(0, Math.min(MARS.GX - 1.001, (x + MARS.SX / 2) / (MARS.SX / (MARS.GX - 1))));
   const gz = Math.max(0, Math.min(MARS.GZ - 1.001, (z + MARS.SZ / 2) / (MARS.SZ / (MARS.GZ - 1))));
@@ -2010,7 +2026,7 @@ function whenModels(fn) { if (modelsDone) fn(); else modelWaiters.push(fn); }
 {
   const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
   const names = ['tank', 'jet', 'ship', 'jeep', 'drone', 'soldier', 'tree2', 'tank_lo', 'jet_lo', 'ship_lo', 'jeep_lo', 'drone_lo',
-    'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'sship', 'sship_lo', 'sdrone', 'sdrone_lo', 'shell', 'dog', 'dino', 'goose'];
+    'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'shell', 'dog', 'dino', 'goose'];
   let left = names.length;
   const prog = Object.fromEntries(names.map(n => [n, 0]));
   const showProg = () => { const k = Object.values(prog).reduce((a, b) => a + b, 0) / names.length; loadingUI(k * 0.9, 'ЗАГРУЗКА ' + Math.round(k * 90) + '%'); };
@@ -5210,6 +5226,7 @@ function driveShip(v, dt, frozen) {
 function crashMine(v, how) {
   if (v.crashSent) return;
   v.crashSent = true;
+  if (v.vid !== myVid) { socket.emit('acrash', v.vid, how); return; }   // a drone flying under my orders
   socket.emit('crash', how);
   shake = 1;
 }
@@ -5576,7 +5593,7 @@ function drawApMap() {
 // In the commander view: Ctrl+click machines (or turn on "Стратегия" and click), then click the ground —
 // they drive there in a parade formation (1 / 2 / 1+2 / 2+2 / 1+2+2 …), keeping their places on the way.
 // They only move: no shooting. Planes taxi on the ground and stop rather than hit anything; ships go by water.
-const ORDER_TYPES = ['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship'];
+const ORDER_TYPES = ['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship', 'drone'];
 const stratSel = new Set();
 let stratOn = false, stratGroups = [];
 const orderable = v => !!v && v.alive && !v.dead && v.team === myTeam() && !v.driver && ORDER_TYPES.includes(v.type) && !(v.type === 'plane' && v.air) && !v.spent && (!v.auto || v.auto === myId);
@@ -5668,11 +5685,12 @@ function issueOrder(dest) {
   const all = [...stratSel].map(id => vehicles.get(id)).filter(orderable);
   if (!all.length) { stratSel.clear(); return; }
   const water = H(dest.x, dest.z) < -4;
-  const ships = all.filter(v => v.type === 'ship'), land = all.filter(v => v.type !== 'ship');
+  const drones = all.filter(v => v.type === 'drone'), ships = all.filter(v => v.type === 'ship'), land = all.filter(v => v.type !== 'ship' && v.type !== 'drone');
   let sent = 0;
+  if (drones.length) sent += sendDrones(drones, dest);
   if (land.length) { if (water) logMsg('Наземная техника: точка в воде — выберите сушу'); else sent += makeGroup(land, dest, land.some(v => v.type === 'plane') ? 'plane' : 'land'); }
   if (ships.length) { if (!water) logMsg('Корабли: точка на суше — выберите воду'); else sent += makeGroup(ships, dest, 'water'); }
-  if (sent) { audio.tone(880, 0.06, 0.05); logMsg('Приказ: <b>' + sent + '</b> ед. — к точке, строем'); }
+  if (sent) { audio.tone(880, 0.06, 0.05); logMsg('Приказ: <b>' + sent + '</b> ед. — к точке' + (sent > drones.length ? ', строем' : '')); }
 }
 function makeGroup(list, dest, kind) {
   // drop them from groups they were in
@@ -5790,8 +5808,65 @@ function localPath(v, tx, tz, g, r) {
   for (let i = 0; i < out.length; i++) if (i === out.length - 1 || !lineFree(v, a.x, a.z, out[i + 1].x, out[i + 1].z, g, r)) { sm.push(out[i]); a = out[i]; }
   return sm;
 }
+// ── FPV drones under orders: take off, fly straight there ~35 m above the ground (climbing over hills),
+// land softly at the point and wait there. They fly on their own battery, the same 100 s as by hand:
+// if it runs out on the way, the drone drops and blows up where it falls.
+let droneFlights = [];
+const DRONE_CRUISE = 38, DRONE_AGL = 35;
+function sendDrones(list, dest) {
+  socket.emit('order', list.map(v => v.vid));
+  list.forEach((v, i) => {
+    droneFlights = droneFlights.filter(f => f.v !== v);
+    for (const g of stratGroups) g.members = g.members.filter(m => m.v !== v);
+    const a = i / list.length * TAU, r = list.length > 1 ? 7 + list.length : 0;            // a few metres apart
+    const f = { v, x: dest.x + Math.sin(a) * r, z: dest.z + Math.cos(a) * r, sendT: 0, landed: false };
+    v.order = f; v.auto = myId; droneFlights.push(f);
+    const need = Math.hypot(f.x - v.pos.x, f.z - v.pos.z) / DRONE_CRUISE + 6;
+    if (need > v.bat) logMsg('FPV: до точки ~' + Math.round(need) + ' с полёта, батареи ' + Math.max(0, Math.round(v.bat)) + ' с — не долетит');
+  });
+  return list.length;
+}
+function updateDroneFlights(dt) {
+  droneFlights = droneFlights.filter(f => {
+    const v = f.v;
+    if (!v.alive || v.dead || v.order !== f || v.vid === myVid || v.auto !== myId) return false;
+    if (!v.air) { v.air = true; v.pos.y += 0.8; v.speed = 0; v.thr = 0.9; }
+    const gy = Math.max(H(v.pos.x, v.pos.z), 0), dx = f.x - v.pos.x, dz = f.z - v.pos.z, dist = Math.hypot(dx, dz);
+    v.bat -= dt;
+    let wantY, wantS;
+    if (v.bat <= 0) { wantS = Math.max(v.speed, 18); wantY = -50; }                       // flat battery: it goes down
+    else if (dist > 10) {
+      // highest ground over the next 120 m along the way
+      let top = gy; for (let s = 15; s <= 120; s += 15) { const k = Math.min(s, dist) / dist; top = Math.max(top, H(v.pos.x + dx * k, v.pos.z + dz * k)); }
+      wantY = Math.max(top, 0) + DRONE_AGL; wantS = Math.min(DRONE_CRUISE, 8 + dist * 0.6);
+      v.h = v.h + Math.max(-2.5 * dt, Math.min(2.5 * dt, wrap(Math.atan2(dx, dz) - v.h)));
+    } else { wantS = 0; wantY = gy + 0.1; }                                              // over the point: settle down
+    v.speed += (wantS - v.speed) * Math.min(1, 1.5 * dt);
+    const vy = Math.max(-7, Math.min(9, (wantY - v.pos.y) * 1.2));
+    v.p += (Math.atan2(vy, Math.max(4, v.speed)) - v.p) * Math.min(1, 4 * dt);
+    v.r += (0 - v.r) * Math.min(1, 4 * dt);
+    const step = _v1.set(Math.sin(v.h) * v.speed * dt, vy * dt, Math.cos(v.h) * v.speed * dt), L = step.length();
+    if (L > 0.001 && dist > 10) {
+      _o3[0] = v.pos.x; _o3[1] = v.pos.y; _o3[2] = v.pos.z; _d3[0] = step.x / L; _d3[1] = step.y / L; _d3[2] = step.z / L;
+      const hit = castRay(_o3, _d3, L + 0.9, v.vid, { step: 2, noAnim: true });
+      if (hit) { droneBoom(v, new THREE.Vector3(_o3[0] + _d3[0] * hit.t, _o3[1] + _d3[1] * hit.t, _o3[2] + _d3[2] * hit.t), hit); return false; }
+    }
+    v.pos.add(step);
+    if (v.bat <= 0 && v.pos.y < gy + 0.4) { droneBoom(v, v.pos.clone(), null); return false; }
+    if (dist <= 10 && v.pos.y <= gy + 0.35) {                                            // down: hand it back, waiting with what battery is left
+      v.pos.y = gy; v.air = false; v.speed = 0; v.p = 0; v.thr = 0; v.f1 = 0; v.f2 = 0;
+      v.order = null; v.auto = null; socket.emit('ast', v.vid, stateOf(v)); socket.emit('unorder', v.vid); v.tpos.copy(v.pos); v.th = v.h;
+      logMsg('FPV на месте · батарея ' + Math.max(0, Math.round(v.bat)) + ' с');
+      return false;
+    }
+    v.f1 = 1; v.f2 = v.thr; v.aimYaw = v.h; v.aimPitch = v.p;
+    f.sendT -= dt; if (f.sendT <= 0) { f.sendT = 0.08; socket.emit('ast', v.vid, stateOf(v)); }
+    return true;
+  });
+}
 // every frame, for the groups I lead
 function updateOrders(dt) {
+  updateDroneFlights(dt);
   for (const g of stratGroups) {
     g.members = g.members.filter(m => m.v.alive && !m.v.dead && m.v.auto === myId && m.v.order === g && m.v.vid !== myVid);
     if (!g.members.length) { g.done = true; continue; }
@@ -5921,6 +5996,13 @@ const orderY = (g, x, z) => g.kind === 'water' ? 2 : Math.max(0, H(x, z)) + 1.3;
 function drawOrderRoutes(c, dim) {
   const t = performance.now() / 1000;
   c.save(); c.lineCap = 'round'; c.lineJoin = 'round';
+  for (const fl of droneFlights) {
+    const v = fl.v; if (!v.alive || v.order !== fl) continue;
+    const a = project(_v1.copy(v.pos)), b = project(_v2.set(fl.x, Math.max(H(fl.x, fl.z), 0), fl.z)); if (!a || !b) continue;
+    c.setLineDash([]); c.strokeStyle = 'rgba(0,0,0,.3)'; c.lineWidth = 2.6; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+    c.setLineDash([8, 7]); c.lineDashOffset = -t * 32; c.strokeStyle = TEAM_CSS[myTeam()]; c.lineWidth = 1.4; c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+    c.setLineDash([]); c.fillStyle = TEAM_CSS[myTeam()]; c.beginPath(); c.arc(b[0], b[1], 3, 0, TAU); c.fill();
+  }
   for (const g of stratGroups) {
     if (g.done) continue;
     for (const m of g.members) {
@@ -6600,7 +6682,6 @@ function resumeRoom() {
   if (p.vid) setTimeout(() => requestEnter(p.vid), 300);    // back into the same vehicle / seat
 }
 function startPlaying(fromStart) {
-  if (room.map === 'mars' && !MARS.h) { setTimeout(() => { if (room && room.state === 'playing' && !inGame) startPlaying(fromStart); }, 250); return; }   // the Mars height map is still downloading
   const wk = room.seed + ':' + (room.map || 'valley');
   if (worldSeed !== wk) { applyMap(room.map); buildWorld(room.seed); worldSeed = wk; }
   inGame = true;
