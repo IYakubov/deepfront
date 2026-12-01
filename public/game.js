@@ -4492,6 +4492,7 @@ const gunSound = () => ++gunN % 2 === 0 ? 'tank_shot_4' : 'tank_shot_' + (1 + Ma
 const myVehicle = () => myVid ? vehicles.get(myVid) : null;
 const SHIP_TEL = [-0.4, 0, 0.33, 0.66, 1];
 const SHIP_TEL_TXT = ['НАЗАД', 'СТОП', '1/3', '2/3', 'ПОЛНЫЙ'];
+let lockSendT = 0, lockWarnUntil = 0;
 let sendT = 0, shake = 0, warnText = '', repairT = 0, reload = 0, reload2 = 0, rockets = 6, bombCd = 0, lockVid = null, lockT = 0, lockBeep = 0;
 const LOCK_TIME = 1.5, LOCK_RANGE = 1500, LOCK_CONE = 0.3;
 const SHIP_LOCK_RANGE = 1800, SHIP_LOCK_CONE = 0.09;
@@ -5183,14 +5184,11 @@ function driveShip(v, dt, frozen) {
     const sc = ang + d0 / 30000 - (o.vid === lockVid ? 0.03 : 0);
     if (sc < bs) { bs = sc; best = o; }
   }
-  if (best) {   // not through a hill
-    _o3[0] = v.pos.x; _o3[1] = 10; _o3[2] = v.pos.z;
-    const dx = best.pos.x - v.pos.x, dy = best.pos.y + 2 - 10, dz = best.pos.z - v.pos.z, d = Math.hypot(dx, dy, dz);
-    _d3[0] = dx / d; _d3[1] = dy / d; _d3[2] = dz / d;
-    if (rayTerrain(_o3, _d3, d - 6, 12) !== null) best = null;
-  }
+  if (best && !canSee(camera.position, best)) best = null;     // only what I actually see: any distance, but no cover in between
   if (best && best.vid === lockVid) lockT += dt; else { lockVid = best ? best.vid : null; lockT = 0; }
   const lockedOn = lockVid && lockT >= LOCK_TIME;
+  // the target is told it is locked (once a second while the lock holds)
+  if (lockedOn) { lockSendT -= dt; if (lockSendT <= 0) { lockSendT = 1; socket.emit('lockon', lockVid); } } else lockSendT = 0;
   lockBeep -= dt;
   if (lockVid && lockBeep <= 0 && reload2 <= 0) { audio.tone(lockedOn ? 1250 : 760, lockedOn ? 0.12 : 0.05, 0.035); lockBeep = lockedOn ? 0.16 : 0.32; }
   if (mouseAlt && reload2 <= 0 && !chatOpen && !frozen) {
@@ -5215,6 +5213,36 @@ function crashMine(v, how) {
   socket.emit('crash', how);
   shake = 1;
 }
+// line of sight from the eye to an enemy machine: hills, buildings, walls and hangars block it, and so does a forest
+// (two or more tree crowns across the line). Checked a few times a second per target.
+const seeCache = new Map();
+let treeGrid = null, treeGridOf = null;
+const TG = 24;
+function treesNear(x, z) {
+  if (treeGridOf !== world.trees) { treeGridOf = world.trees; treeGrid = new Map(); for (const t of world.trees || []) { const k = Math.floor(t.x / TG) + ',' + Math.floor(t.z / TG); let c = treeGrid.get(k); if (!c) treeGrid.set(k, c = []); c.push(t); } }
+  return treeGrid.get(Math.floor(x / TG) + ',' + Math.floor(z / TG));
+}
+function canSee(from, o) {
+  const now = performance.now(), c = seeCache.get(o.vid);
+  if (c && now - c.t < 150) return c.ok;
+  const tx = o.pos.x, ty = o.pos.y + (o.type === 'ship' ? 5 : o.type === 'soldier' ? 1.2 : 1.5), tz = o.pos.z;
+  const dx = tx - from.x, dy = ty - from.y, dz = tz - from.z, d = Math.hypot(dx, dy, dz);
+  _o3[0] = from.x; _o3[1] = from.y; _o3[2] = from.z; _d3[0] = dx / d; _d3[1] = dy / d; _d3[2] = dz / d;
+  let ok = castRay(_o3, _d3, d - 4, myVid, { noVeh: true, noAnim: true, noWater: true, step: 3 }) === null;
+  if (ok && !(o.type === 'plane' && o.air)) {
+    // tree crowns crossed by the line (crown: about 3.5 m around the trunk, up to ~11 m × size)
+    const seen = new Set(); let hits = 0;
+    for (let s = 8; s < d - 2 && hits < 2; s += 4) {
+      const px = from.x + _d3[0] * s, py = from.y + _d3[1] * s, pz = from.z + _d3[2] * s;
+      if (py - H(px, pz) > 20) continue;
+      for (const t of treesNear(px, pz) || []) { if (seen.has(t) || Math.hypot(px - t.x, pz - t.z) > 3.5 || py > t.y + 11 * t.s) continue; seen.add(t); hits++; }
+    }
+    if (hits >= 2) ok = false;
+  }
+  seeCache.set(o.vid, { t: now, ok });
+  return ok;
+}
+socket.on('lockwarn', () => { lockWarnUntil = performance.now() + 1400; });
 function updateMe(dt, now) {
   const v = myVehicle();
   warnText = '';
@@ -5231,6 +5259,8 @@ function updateMe(dt, now) {
   else if (v.type === 'drone') driveDrone(v, dt, frozen);
   else driveShip(v, dt, frozen);
   if (v.type === 'plane') { v.aimYaw = v.h; v.aimPitch = v.p; }
+  // an enemy ship has me locked: warn, beep — time to get behind something
+  if (performance.now() < lockWarnUntil) { warnText = 'РАКЕТНЫЙ ЗАХВАТ! УЙДИТЕ В УКРЫТИЕ'; lockBeep -= dt; if (lockBeep <= 0) { audio.tone(1500, 0.08, 0.05); lockBeep = 0.22; } }
   if (!warnText && aimHit && aimHit.kind === 'box' && aimHit.b && aimHit.b.hangar != null && aimHit.b.hangar !== v.team) { const eh = world.hangars.find(h => h.team === aimHit.b.hangar); if (eh && eh.hp > 0) warnText = 'ВРАЖЕСКИЙ АНГАР · ' + Math.round(eh.hp / eh.max * 100) + '%'; }
   // in my repair hangar?
   if ((v.type === 'tank' || v.type === 'jeep' || v.type === 'plane' || v.type === 'moto') && world.hangars && !warnText) {

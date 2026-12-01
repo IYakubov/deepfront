@@ -422,6 +422,14 @@ io.on('connection', socket => {
     io.to(room.code).emit('admg', { id: a.id, hp: a.hp, by: p.id });
     if (a.hp <= 0) { a.alive = false; a.st = null; io.to(room.code).emit('adead', { id: a.id, by: p.id }); broadcastRoom(room); }
   });
+  // a ship has locked an enemy machine: tell whoever sits in it (once a second at most per locker)
+  socket.on('lockon', vid => {
+    const p = me(); if (!p || !room || room.state !== 'playing') return;
+    const now = Date.now(); if (now - (p.lockAt || 0) < 800) return; p.lockAt = now;
+    const mv = myVehicle(), v = room.vehicles.find(x => x.vid === vid);
+    if (!mv || mv.type !== 'ship' || !v || !v.alive || v.team === p.team) return;
+    for (const id of [v.driver, v.gunner]) if (id) io.to(id).emit('lockwarn');
+  });
   socket.on('avis', hidden => {
     const p = me(); if (!p || !room) return;
     p.hidden = !!hidden;
