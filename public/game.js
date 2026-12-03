@@ -10,6 +10,9 @@ import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 const socket = io({ transports: ['websocket', 'polling'] });
 const $ = id => document.getElementById(id);
 const TAU = Math.PI * 2;
+// a phone or tablet (touch screen, no mouse): on-screen controls, lighter graphics
+const MOBILE = matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
+if (MOBILE) document.body.classList.add('touch');
 
 // ── map & bases (keep in sync with server) ──
 const MAP_X = 1600, MAP_Z = 1100;
@@ -402,9 +405,9 @@ const _a1 = new THREE.Vector3(), _a2 = new THREE.Vector3();
 // ═══════════ THREE SETUP ═══════════
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, MOBILE ? 1 : 1.5));
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 const scene = new THREE.Scene();
@@ -420,7 +423,7 @@ const hemi = new THREE.HemisphereLight(0xdde2e5, 0x504d42, 1.45);   // soft ligh
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xe9e8e3, 1.25);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(MOBILE ? 1024 : 2048, MOBILE ? 1024 : 2048);
 let shadowSize = 0;
 function setShadowSize(s) {
   if (s === shadowSize) return; shadowSize = s;
@@ -4716,7 +4719,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Tab') $('board').classList.remove('on'); if (e.code === 'KeyQ') mouseAlt = false; });
 function openChat() { chatOpen = true; const c = $('chatin'); c.style.display = 'block'; c.value = ''; quietUnlock = true; document.exitPointerLock && document.exitPointerLock(); setTimeout(() => c.focus(), 0); }
 function closeChat() { chatOpen = false; const c = $('chatin'); c.style.display = 'none'; c.blur(); if (mode === 'drive') lockPointer(); }
-function lockPointer() { if (inGame && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
+function lockPointer() { if (MOBILE) { locked = inGame; return; } if (inGame && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
 canvas.addEventListener('mousedown', e => {
   if (!inGame) return;
   audio.unlock();
@@ -7148,7 +7151,7 @@ function updateBaseAlarm(now) {
 }
 let last = performance.now(), menuAngle = 0, listT = 0;
 // keep the frame rate up: if frames get slow, draw fewer pixels (and go back up when there is room)
-const RES_STEPS = [1.5, 1.25, 1, 0.85, 0.72, 0.62].filter(r => r <= Math.max(1, Math.min(devicePixelRatio, 1.5)) + 1e-6);
+const RES_STEPS = (MOBILE ? [1, 0.85, 0.72, 0.62, 0.55, 0.5] : [1.5, 1.25, 1, 0.85, 0.72, 0.62]).filter(r => r <= Math.max(1, Math.min(devicePixelRatio, 1.5)) + 1e-6);
 let resI = 0, resAcc = 0, resN = 0, resHold = 0;
 function adaptRes(dt) {
   if (document.hidden || dt <= 0) return;
@@ -7208,3 +7211,142 @@ function frame(now) {
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
+
+// ═══════════ PHONES AND TABLETS: touch controls, full screen ═══════════
+// Left thumb: a floating stick (W/A/S/D). Right thumb: drag anywhere to look and aim (the fire buttons aim too while held).
+// Buttons change with the machine. Commander view: drag to pan, pinch to zoom, tap a machine to get in (or to select it
+// in «Приказ» mode), tap the ground to send the selected ones there.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || navigator.standalone === true;
+let tcFullOff = false;
+function isFull() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+function goFull() {
+  const el = document.documentElement, rq = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!rq || isFull()) return;
+  try {
+    const p = rq.call(el, { navigationUI: 'hide' });
+    const lock = () => { try { const o = screen.orientation; if (o && o.lock) o.lock('landscape').catch(() => {}); } catch (e) {} };
+    if (p && p.then) p.then(lock).catch(() => {}); else lock();
+  } catch (e) {}
+}
+function toggleFull() {
+  if (isFull()) { tcFullOff = true; (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+  else { tcFullOff = false; goFull(); }
+}
+const vkey = (code, down) => dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, key: code, bubbles: true, cancelable: true }));
+// turn the view by a finger's movement (the same as the mouse when it is captured)
+function lookBy(dx, dy) {
+  const v = myVehicle();
+  if (v && v.tmode) { const k = v.tzoom / innerHeight * 1.5; v.tgt.x = Math.max(-MAP_X, Math.min(MAP_X, v.tgt.x + dx * k)); v.tgt.z = Math.max(-MAP_Z, Math.min(MAP_Z + 300, v.tgt.z + dy * k)); return; }
+  const s = (sniper ? 0.0016 : zoom ? 0.0018 : 0.0058) * (v && v.type === 'plane' ? 0.8 : 1);
+  camYaw -= dx * s;
+  camPitch = Math.max(sniper ? -0.45 : -1.2, Math.min(sniper ? 0.4 : 1.2, camPitch - dy * s));
+}
+if (MOBILE) {
+  const tc = document.createElement('div'); tc.id = 'tc'; document.body.appendChild(tc);
+  const stick = document.createElement('div'); stick.className = 'tcstick'; stick.innerHTML = '<i></i>'; tc.appendChild(stick);
+  const knob = stick.firstChild;
+  // buttons: [id, label, where (css class), when shown, press, release, aims while held]
+  const T = v => v ? v.type : '', heli = v => isHeli(v);
+  const BTN = [
+    ['fire', v => T(v) === 'tank' ? 'ОГОНЬ' : T(v) === 'ship' ? 'ЗАЛП' : T(v) === 'icbm' ? 'ПУСК' : T(v) === 'drone' ? 'ВЗРЫВ' : T(v) === 'plane' ? 'ПУШКА' : 'ОГОНЬ', 'big', v => !!v, () => { mouseFire = true; }, () => { mouseFire = false; }, true],
+    ['alt', v => T(v) === 'tank' ? (sniper ? 'ОБЗОР' : 'ПРИЦЕЛ') : heli(v) ? 'HELL-FIRE' : 'РАКЕТЫ', 'b2', v => T(v) === 'plane' && v.skin !== 'b2' || T(v) === 'ship' || T(v) === 'tank', () => { const v = myVehicle(); if (v && v.type === 'tank') sniper = !sniper; else mouseAlt = true; }, () => { mouseAlt = false; }, true],
+    ['bomb', v => heli(v) ? 'HYDRA' : 'БОМБА', 'b3', v => T(v) === 'plane', () => vkey('Space', true), () => vkey('Space', false), true],
+    ['flare', () => 'ЛОВУШ-КИ', 'b4', v => T(v) === 'plane' && v.air, () => vkey('KeyF', true), () => vkey('KeyF', false)],
+    ['up', () => '▲', 'b5', v => heli(v), () => vkey('KeyE', true), () => vkey('KeyE', false)],
+    ['down', () => '▼', 'b6', v => heli(v), () => vkey('KeyR', true), () => vkey('KeyR', false)],
+    ['ap', () => 'АВТО-ПИЛОТ', 'b4', v => v && v.skin === 'l9' && !mySeat, () => vkey('KeyP', true), () => vkey('KeyP', false)],
+    ['exit', () => 'ВЫЙТИ', 'tl1', v => !!v, () => vkey('KeyX', true), () => vkey('KeyX', false)],
+    ['upcmd', () => 'КАРТА', 'tl2', v => !!v && !((T(v) === 'plane' || T(v) === 'drone') && v.air), () => leaveVehicle(false), null],
+    ['strat', () => stratOn ? 'ПРИКАЗ ✓' : 'ПРИКАЗ', 'tl1', v => !v && mode === 'cmd', () => setStrat(!stratOn), null],
+    ['board', () => 'СЧЁТ', 'tr2', () => true, () => vkey('Tab', true), () => vkey('Tab', false)],
+    ['menu', () => '☰', 'tr1', () => true, () => { $('pLobbyBtn').style.display = isHost() ? '' : 'none'; showScreen($('pause').classList.contains('on') ? null : 'pause'); }, null],
+    ['full', () => '⛶', 'tr3', () => !STANDALONE && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen), toggleFull, null],
+  ];
+  const els = {}, held = new Map();      // pointerId → { kind: 'stick'|'look'|'btn'|'pan', ... }
+  for (const [id, , cls] of BTN) { const b = document.createElement('button'); b.className = 'tcb ' + cls; b.dataset.id = id; tc.appendChild(b); els[id] = b; }
+  const btnOf = id => BTN.find(b => b[0] === id);
+  const tick = () => {
+    const v = inGame && mode === 'drive' ? myVehicle() : null;
+    tc.classList.toggle('on', inGame); tc.classList.toggle('drive', !!v);
+    if (inGame) locked = mode === 'drive';
+    for (const [id, label, , when] of BTN) { const show = inGame && when(v); els[id].style.display = show ? '' : 'none'; if (show) { const t = label(v); if (els[id].textContent !== t) els[id].textContent = t; } }
+    $('tcRot').classList.toggle('on', inGame && innerHeight > innerWidth * 1.05);
+  };
+  setInterval(tick, 150);
+  const rot = document.createElement('div'); rot.id = 'tcRot'; rot.innerHTML = '<b>⟳</b>Поверните телефон горизонтально'; document.body.appendChild(rot);
+  // pointers
+  const pinch = () => { const p = [...held.values()].filter(h => h.kind === 'pan'); return p.length >= 2 ? Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) : 0; };
+  tc.addEventListener('pointerdown', e => {
+    if (!inGame) return;
+    e.preventDefault(); audio.unlock();
+    const b = e.target.closest && e.target.closest('.tcb');
+    try { tc.setPointerCapture(e.pointerId); } catch (er) {}
+    if (b) {
+      const def = btnOf(b.dataset.id); b.classList.add('down');
+      held.set(e.pointerId, { kind: 'btn', id: def[0], el: b, x: e.clientX, y: e.clientY, aim: !!def[6] });
+      def[4] && def[4]();
+      return;
+    }
+    if (mode === 'cmd') {
+      held.set(e.pointerId, { kind: 'pan', x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now(), moved: false });
+      const d = pinch(); if (d) for (const h of held.values()) h.pinch0 = d, h.th0 = cmd.th;
+      return;
+    }
+    if (e.clientX < innerWidth * 0.42 && ![...held.values()].some(h => h.kind === 'stick')) {
+      held.set(e.pointerId, { kind: 'stick', x0: e.clientX, y0: e.clientY, keys: {} });
+      stick.style.display = 'block'; stick.style.left = e.clientX + 'px'; stick.style.top = e.clientY + 'px'; knob.style.transform = '';
+    } else held.set(e.pointerId, { kind: 'look', x: e.clientX, y: e.clientY });
+  }, { passive: false });
+  tc.addEventListener('pointermove', e => {
+    const h = held.get(e.pointerId); if (!h) return;
+    e.preventDefault();
+    if (h.kind === 'stick') {
+      const R = 60; let dx = e.clientX - h.x0, dy = e.clientY - h.y0; const L = Math.hypot(dx, dy);
+      if (L > R) { dx *= R / L; dy *= R / L; }
+      knob.style.transform = `translate(${dx}px,${dy}px)`;
+      const want = { KeyW: dy < -R * 0.3, KeyS: dy > R * 0.3, KeyA: dx < -R * 0.32, KeyD: dx > R * 0.32 };
+      for (const k in want) if (!!h.keys[k] !== want[k]) { h.keys[k] = want[k]; vkey(k, want[k]); }
+    } else if (h.kind === 'look' || (h.kind === 'btn' && h.aim)) {
+      lookBy(e.clientX - h.x, e.clientY - h.y); h.x = e.clientX; h.y = e.clientY;
+    } else if (h.kind === 'pan') {
+      const n = [...held.values()].filter(q => q.kind === 'pan').length;
+      if (Math.hypot(e.clientX - h.x0, e.clientY - h.y0) > 10) h.moved = true;
+      if (n >= 2) { h.x = e.clientX; h.y = e.clientY; const d = pinch(); if (d && h.pinch0) cmd.th = Math.max(180, Math.min(1500, h.th0 * h.pinch0 / d)); return; }
+      const k = cmd.h / innerHeight * 1.6;
+      cmd.tx -= (e.clientX - h.x) * k; cmd.tz -= (e.clientY - h.y) * k; h.x = e.clientX; h.y = e.clientY;
+    }
+  }, { passive: false });
+  const release = e => {
+    const h = held.get(e.pointerId); if (!h) return;
+    held.delete(e.pointerId);
+    if (h.kind === 'stick') { for (const k in h.keys) if (h.keys[k]) vkey(k, false); stick.style.display = 'none'; }
+    else if (h.kind === 'btn') { h.el.classList.remove('down'); const def = btnOf(h.id); def[5] && def[5](); }
+    else if (h.kind === 'pan' && !h.moved && performance.now() - h.t0 < 400 && mode === 'cmd' && held.size === 0) {
+      // a tap in the commander view: the nearest own machine under the finger, else the ground
+      mouseX = e.clientX; mouseY = e.clientY;
+      let best = 52, hit = null;
+      for (const v of vehicles.values()) {
+        if (!v.alive || !v.vis.g.visible || v.team !== myTeam()) continue;
+        const p = project(_v3.copy(v.pos).setY(v.pos.y + 2)); if (!p) continue;
+        const d = Math.hypot(p[0] - mouseX, p[1] - mouseY); if (d < best) { best = d; hit = v; }
+      }
+      if (hit) { if (stratOn) stratClickVehicle(hit, true); else requestEnter(hit.vid); }
+      else if (stratSel.size) { const gp = groundUnderMouse(); if (gp) issueOrder(gp); }
+    }
+  };
+  tc.addEventListener('pointerup', release); tc.addEventListener('pointercancel', release);
+  tc.addEventListener('contextmenu', e => e.preventDefault());
+  // full screen on the first taps that start a game (browsers only allow it from a tap)
+  document.addEventListener('pointerup', e => {
+    if (tcFullOff || isFull() || STANDALONE) return;
+    if (e.target.closest && e.target.closest('#createBtn, #gCreate, #joinBtn, #startBtn, .game, #resumeBtn')) goFull();
+  }, true);
+  document.addEventListener('fullscreenchange', () => { if (!isFull() && inGame) tcFullOff = true; });
+  // iPhone: a real full screen only as an app on the home screen
+  if (IOS && !STANDALONE) {
+    const hint = document.createElement('div'); hint.className = 'ioshint';
+    hint.innerHTML = '<b>iPhone:</b> для полного экрана нажмите «Поделиться» → «На экран «Домой»» и запускайте игру с иконки';
+    const card = document.querySelector('#menu .card'); if (card) card.appendChild(hint);
+  }
+}
