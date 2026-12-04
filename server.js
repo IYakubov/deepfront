@@ -102,7 +102,11 @@ function makeVehicles(map) {
 // of its team (tank first, then jeep, then motorcycle), and when it is destroyed takes the next free one a few seconds later.
 // Their machines are driven by the browser of a player who has the game open (the same one that moves the animals).
 const BOT_NAMES = ['Беркут', 'Сокол', 'Гром', 'Кобра', 'Тайфун', 'Вихрь', 'Ястреб', 'Медведь', 'Волк', 'Рысь', 'Кречет', 'Буран', 'Шквал', 'Сапсан', 'Барс', 'Кондор', 'Гюрза', 'Таран', 'Ураган', 'Варяг'];
-const BOT_MAX = 12, BOT_TYPES = ['tank', 'jeep', 'moto'];
+const BOT_MAX = 12, BOT_TYPES = ['tank', 'jeep', 'moto', 'plane', 'ship', 'drone', 'gunner'];
+// which machine a bot takes next: ground first, then the Apache, jets, ships, the B-2, FPV drones, MG nests.
+// A team that has lost its ground machines keeps fighting with whatever is left.
+const BOT_ORDER = [x => x.type === 'tank', x => x.type === 'jeep', x => x.type === 'moto' && x.skin !== 'harley', x => x.type === 'plane' && x.skin === 'heli',
+  x => x.type === 'plane' && !x.skin, x => x.type === 'ship', x => x.type === 'plane' && x.skin === 'b2', x => x.type === 'drone', x => x.type === 'gunner'];
 // the host adds bots one by one (each with its own callsign) and removes any of them with ✕
 function addBot(r, t) {
   r.bots = r.bots || [];
@@ -123,8 +127,8 @@ function botTick(r) {
     if (v && (!v.alive || v.driver !== b.id)) { v = null; b.vid = null; }
     if (v) { if (v.auto !== host) { v.auto = host; changed = true; } continue; }
     if (!host || now < Math.max(b.nextAt, r.startAt)) continue;
-    const free = x => x.team === b.team && x.alive && !x.driver && !x.gunner && !x.auto && BOT_TYPES.includes(x.type) && x.skin !== 'harley';
-    const pick = BOT_TYPES.map(t => r.vehicles.find(x => x.type === t && free(x))).find(Boolean);
+    const free = x => x.team === b.team && x.alive && !x.spent && !x.driver && !x.gunner && !x.auto && BOT_TYPES.includes(x.type);
+    const pick = BOT_ORDER.map(f => r.vehicles.find(x => f(x) && free(x))).find(Boolean);
     if (!pick) continue;
     pick.driver = b.id; pick.bot = b.id; pick.auto = host; b.vid = pick.vid; changed = true;
   }
@@ -527,8 +531,10 @@ io.on('connection', socket => {
     io.to(room.code).emit('hangar', hangarState(hg));
   });
   // own vehicle hit by an enemy SAM (simulated on the victim's client)
-  socket.on('samhit', () => {
-    const v = myVehicle(), now = Date.now();
+  socket.on('samhit', vid => {
+    let v = myVehicle(); const now = Date.now();
+    const bv = room && vid && room.vehicles.find(x => x.vid === vid);
+    if (bv && bv.bot && bv.auto === socket.id) v = bv;              // a bot aircraft this browser flies
     if (!v || v.type !== 'plane' || now - (v.lastSam || 0) < 400) return;
     v.lastSam = now;
     damage(room, v, 40, null, null, 'sam');
@@ -537,7 +543,7 @@ io.on('connection', socket => {
   // a drone flying under my orders blew up or fell
   socket.on('acrash', (vid, how) => {
     const v = room && room.vehicles.find(x => x.vid === vid);
-    if (!v || !v.alive || v.type !== 'drone' || v.auto !== socket.id || v.driver) return;
+    if (!v || !v.alive || v.auto !== socket.id || !(v.bot || (v.type === 'drone' && !v.driver))) return;
     destroyVehicle(room, v, null, String(how || 'crash').slice(0, 10));
   });
   socket.on('crash', how => {

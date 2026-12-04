@@ -4647,18 +4647,28 @@ const samGeo = new THREE.CylinderGeometry(0.25, 0.25, 3.2, 6); samGeo.rotateX(Ma
 function updateSamSites(dt, now) {
   if (!world) return;
   const me_ = myVehicle();
-  const target = me_ && me_.type === 'plane' && me_.air && me_.alive && !isB2(me_) ? me_ : null;   // the B-2 is invisible to ПВО radar
+  const flyer = o => o && o.type === 'plane' && o.air && o.alive && !o.dead && !isB2(o);   // the B-2 is invisible to ПВО radar
+  const mine = flyer(me_) ? me_ : null;
+  // this browser runs the ПВО against its own aircraft and against the bot aircraft it flies
+  const cands = []; if (mine) cands.push(mine);
+  for (const o of vehicles.values()) if (o.bot && isAuto(o) && o !== me_ && flyer(o)) cands.push(o);
   let lvl = 0;
-  const masked = target && terrainMasked(target);
-  samHidden = !!masked && world.samSites.some(s => s.team !== target.team && s.top.distanceTo(target.pos) < SAM_RANGE);
+  const maskedMe = mine && terrainMasked(mine);
+  samHidden = !!maskedMe && world.samSites.some(s => s.team !== mine.team && s.top.distanceTo(mine.pos) < SAM_RANGE);
   for (const s of world.samSites) {
     s.spin += dt * (s.lockT > 0 ? 4 : 1);
     s.rad.rotation.y = s.spin;
     s.cd -= dt;
-    let sees = false;
-    if (target && !masked && s.team !== target.team && now > matchStartAt) {
+    let sees = false, target = null;
+    if (now > matchStartAt) {
+      // the nearest enemy aircraft in reach; a new one restarts the lock
+      let bd = SAM_RANGE;
+      for (const c of cands) { if (c.team === s.team) continue; const d = s.top.distanceTo(c.pos); if (d < bd && !(c === mine ? maskedMe : terrainMasked(c))) { bd = d; target = c; } }
+      if (target && s.tgt !== target.vid) { s.tgt = target.vid; s.lockT = 0; }
+    }
+    if (target) {
       const d = s.top.distanceTo(target.pos);
-      if (d < SAM_RANGE) {
+      {
         _o3[0] = s.top.x; _o3[1] = s.top.y + 3; _o3[2] = s.top.z;
         const dx = target.pos.x - _o3[0], dy = target.pos.y - _o3[1], dz = target.pos.z - _o3[2];
         _d3[0] = dx / d; _d3[1] = dy / d; _d3[2] = dz / d;
@@ -4667,14 +4677,14 @@ function updateSamSites(dt, now) {
     }
     if (sees) { s.lockT += dt; s.turn.rotation.y += (Math.atan2(target.pos.x - s.x, target.pos.z - s.z) - s.turn.rotation.y) * Math.min(1, dt * 3); }
     else s.lockT = Math.max(0, s.lockT - dt);
-    if (s.lockT > 0) lvl = Math.max(lvl, s.lockT > SAM_LOCK * 0.5 ? 2 : 1);
+    if (s.lockT > 0 && target === mine) lvl = Math.max(lvl, s.lockT > SAM_LOCK * 0.5 ? 2 : 1);
     if (sees && s.lockT >= SAM_LOCK && s.cd <= 0) {
       s.cd = SAM_CD; s.lockT = SAM_LOCK * 0.5;
       const o = s.top.clone().add(_v1.set(0, 3, 0));
       const vel = new THREE.Vector3(Math.sin(s.turn.rotation.y) * 40, 80, Math.cos(s.turn.rotation.y) * 40);
       const id = myId + ':s' + samSeq++;
-      launchSam({ id, pos: o, vel, target: myVid, mine: true });
-      socket.emit('missile', { id, o: [o.x, o.y, o.z], v: [vel.x, vel.y, vel.z], t: myVid });
+      launchSam({ id, pos: o, vel, target: target.vid, mine: true });
+      socket.emit('missile', { id, o: [o.x, o.y, o.z], v: [vel.x, vel.y, vel.z], t: target.vid });
     }
   }
   samLock = lvl;
@@ -4713,7 +4723,7 @@ function updateSams(dt) {
     particles.mtrail(m.pos);
     let boom = m.age > 9 || m.pos.y < H(m.pos.x, m.pos.z);
     if (m.decoy && m.pos.distanceTo(m.decoy.pos) < 10) boom = true;
-    if (m.mine && tv && tv.alive && m.pos.distanceTo(tv.pos) < 9) { boom = true; socket.emit('samhit'); }
+    if (m.mine && tv && tv.alive && m.pos.distanceTo(tv.pos) < 9) { boom = true; socket.emit('samhit', m.target); }
     if (boom) {
       particles.explosion(m.pos, 0.8); audio.boom(m.pos, 0.8);
       if (m.mine) socket.emit('mboom', { id: m.id });
@@ -5800,17 +5810,17 @@ function autoPhysics(v, dt, thr, steer) {
   v.pos.y = restY(gf, v.p, v.r);
   v.tpos.copy(v.pos); v.th = v.h;
 }
-function autoShoot(v, t, dt) {
+function autoShoot(v, t, dt, range = AUTO_SEE) {
   const ai = v.ai, tp = _v3.set(v.pos.x, v.pos.y + 2.2, v.pos.z);
   const dist = Math.hypot(t.pos.x - tp.x, t.pos.z - tp.z), lead = dist / SPEC.mg.speed;
   const ax = t.pos.x + Math.sin(t.h) * (t.speed || 0) * lead, az = t.pos.z + Math.cos(t.h) * (t.speed || 0) * lead;
   const want = Math.atan2(ax - tp.x, az - tp.z);
   v.aimYaw = wrap(v.aimYaw + Math.max(-3.5 * dt, Math.min(3.5 * dt, wrap(want - v.aimYaw))));
   const el = Math.atan2(t.pos.y + 1.2 - tp.y, dist) + 0.5 * GRAV * 0.3 * dist / (SPEC.mg.speed * SPEC.mg.speed);
-  v.aimPitch += (Math.max(-0.2, Math.min(0.9, el)) - v.aimPitch) * Math.min(1, dt * 12);
+  v.aimPitch += (Math.max(-0.2, Math.min(isAirborne(t) ? 1.4 : 0.9, el)) - v.aimPitch) * Math.min(1, dt * 12);   // aircraft: almost straight up
   ai.losT += dt;
   if (ai.losT > 0.5) { ai.losT = 0; ai.los = autoSees(v, t); if (!ai.los) ai.blindT = (ai.blindT || 0) + 0.5; else ai.blindT = 0; if (ai.blindT > 4) { ai.target = null; v.f1 = 0; return; } }
-  v.f1 = ai.los !== false && Math.abs(wrap(want - v.aimYaw)) < 0.06 && dist < AUTO_SEE + 40 ? 1 : 0;
+  v.f1 = ai.los !== false && (Math.abs(wrap(want - v.aimYaw)) < 0.06 || dist < 25) && dist < range + 40 ? 1 : 0;
   if (!v.f1) { v.fireAcc = Math.min(v.fireAcc, 0.09); return; }
   v.fireAcc += dt;
   while (v.fireAcc > 0.09) {
@@ -5824,12 +5834,18 @@ function autoShoot(v, t, dt) {
 }
 
 // ═══════════ BOTS ═══════════
-// A bot drives a tank, jeep or motorcycle like the L9 autopilot does (path finding cross country), but it goes to war:
-// out of its base, towards a spot inside the enemy base, fighting every enemy machine it sees on the way —
-// a tank stops at a good distance and duels with its gun, jeeps and motorcycles close in with the machine gun.
-// Arrived in the enemy base, it keeps moving from spot to spot and shooting. Run by one browser (v.auto), seen by all.
-const BOT_SEE = { tank: 450, jeep: 270, moto: 230 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
+// Computer players drive whatever machine their team still has: tanks, jeeps, motorcycles, the Apache, jets, the B-2,
+// FPV drones, warships and the machine-gun nests. Run by one browser (v.auto), seen by everyone.
+// Ground: cross country to the enemy base, fighting what they see on the way — and shooting at aircraft overhead;
+//   badly hurt, they drive back to their repair hangar; enemies in their own base, they turn back to defend it.
+// Apache: hunts at 70 m above the ground, stands off and uses gun, Hellfires and Hydras; goes home to rearm.
+// Jets: take off, dogfight enemy aircraft (gun + homing missiles), strafe and bomb ground targets; the B-2 bombs.
+// Drones: wait at home until an enemy comes within reach, then fly at it and blow up.
+// Ships: sail to the enemy coast, shell what they see, fire homing rocket salvos.
+// Aircraft keep out of enemy air defence (ПВО) range; the ПВО of the host shoots at bot aircraft too.
+const BOT_SEE = { tank: 450, jeep: 290, moto: 250 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
 const BOT_SPEED = { tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
+const isAirborne = o => (o.type === 'plane' || o.type === 'drone') && o.air;
 function botDest(v) {
   const EB = BASES[1 - v.team];
   for (let k = 0; k < 30; k++) {
@@ -5838,37 +5854,72 @@ function botDest(v) {
   }
   return { x: EB.x, z: EB.z };
 }
+// the best enemy to fight: in range, in sight; aircraft count as closer for those who can shoot them
+function botTarget(v, range, { air = false, ground = true, ships = false, airBonus = 0.6, from = v.pos } = {}) {
+  let best = null, bs = Infinity;
+  for (const o of vehicles.values()) {
+    if (o.team === v.team || !o.alive || o.dead) continue;
+    const flying = isAirborne(o);
+    if (flying ? !air : o.type === 'ship' ? !ships : !ground) continue;
+    if (flying && isB2(o) && v.type !== 'plane') continue;                     // the B-2 is too high and invisible
+    const d = o.pos.distanceTo(from); if (d > range) continue;
+    const sc = d * (flying ? airBonus : 1);
+    if (sc >= bs || !autoSees(v, o)) continue;
+    bs = sc; best = o;
+  }
+  return best;
+}
+const enemyInBase = team => { const B = BASES[team]; for (const o of vehicles.values()) if (o.team !== team && o.alive && !o.dead && !isAirborne(o) && Math.hypot(o.pos.x - B.x, o.pos.z - B.z) < BASE_R + 40) return o; return null; };
+const samNear = (team, x, z, m = 0) => world && world.samSites.some(s => s.team !== team && Math.hypot(s.x - x, s.z - z) < SAM_RANGE + m);
 function botDrive(v, dt) {
+  if (v.type === 'plane') return isHeli(v) ? botHeli(v, dt) : botJet(v, dt);
+  if (v.type === 'drone') return botDrone(v, dt);
+  if (v.type === 'ship') return botShip(v, dt);
+  if (v.type === 'gunner') return botGunner(v, dt);
+  if (!BOT_SPEED[v.type]) return;
   if (!v.ai) { v.autoDest = botDest(v); v.ai = autoRoute(v); v.ai.reload = 2 + Math.random() * 2; v.ai.parkT = 0; }
-  const ai = v.ai, type = v.type, SEE = BOT_SEE[type] || 250;
-  // ── what to fight: the closest enemy machine in sight (not ships, nothing flying)
+  let ai = v.ai;
+  const type = v.type, SEE = BOT_SEE[type];
+  // ── decisions, twice a second: repair? defend home? what to shoot?
   ai.scanT -= dt;
   if (ai.scanT <= 0) {
     ai.scanT = 0.5;
-    if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > SEE * 1.35)) ai.target = null;
-    if (!ai.target) {
-      let best = null, bd = SEE;
-      for (const o of vehicles.values()) {
-        if (o.team === v.team || !o.alive || o.dead || o.type === 'ship' || ((o.type === 'plane' || o.type === 'drone') && o.air)) continue;
-        const d = o.pos.distanceTo(v.pos); if (d > bd || !autoSees(v, o)) continue;
-        best = o; bd = d;
-      }
-      if (best) { ai.target = best; ai.losT = 0; ai.los = true; }
+    const hg = world.hangars && world.hangars.find(h => h.team === v.team && h.hp > 0);
+    const rh = room.hangars && room.hangars[v.team];
+    if (!ai.repair && hg && (!rh || rh.hp > 0) && v.hp < v.max * 0.35) {          // badly hurt: back to the repair hangar
+      v.autoDest = { x: hg.x, z: hg.z }; const keep = { reload: ai.reload }; v.ai = ai = Object.assign(autoRoute(v), keep, { parkT: 0, repair: hg });
     }
+    if (ai.repair && v.hp >= v.max) { v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); }
+    const home = BASES[v.team], intruder = !ai.repair && enemyInBase(v.team);
+    if (intruder && !ai.defend && Math.hypot(v.pos.x - home.x, v.pos.z - home.z) < 900) {   // enemies at home: turn back
+      ai.defend = intruder; v.autoDest = { x: intruder.pos.x, z: intruder.pos.z }; const keep = { reload: ai.reload, defend: intruder }; v.ai = ai = Object.assign(autoRoute(v), keep, { parkT: 0 });
+    }
+    if (ai.defend && (!ai.defend.alive || Math.hypot(ai.defend.pos.x - home.x, ai.defend.pos.z - home.z) > BASE_R + 120)) { ai.defend = null; v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); }
+    if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > (isAirborne(ai.target) && type !== 'tank' ? 800 : SEE * 1.35) || (isAirborne(ai.target) && type === 'tank' && !isHeli(ai.target)))) ai.target = null;
+    // a tank only fights hovering helicopters and drones in the air; jeeps and motorcycles shoot at anything flying
+    // aircraft are seen from further away (the Apache stands off at ~500 m): jeeps and motorcycles drive under them
+    // an aircraft in reach comes first — overhead it is the biggest danger; one further out only when nothing else is there
+    let air = botTarget(v, type === 'tank' ? SEE : 700, { air: true, ground: false });
+    if (air && type === 'tank' && !isHeli(air) && air.type !== 'drone') air = null;                 // a tank can't hit a jet
+    const gnd = botTarget(v, SEE, { air: false });
+    const t2 = air && (air.pos.distanceTo(v.pos) < SEE * 0.9 || !gnd) ? air : gnd;
+    if (t2 && (!ai.target || t2 !== ai.target && t2.pos.distanceTo(v.pos) < ai.target.pos.distanceTo(v.pos) * 0.7)) { ai.target = t2; ai.losT = 0; ai.los = true; }
+    if (ai.repair && ai.target && ai.target.pos.distanceTo(v.pos) > 120) ai.target = null;   // on the way to repairs: only fight what is close
   }
   // ── where to go
   let gx, gz, cruise = BOT_SPEED[type][0], stopAt = 0;
-  const t = ai.target;
-  if (t) { gx = t.pos.x; gz = t.pos.z; stopAt = BOT_STOP[type]; cruise = type === 'tank' ? 12 : 20; }
+  const t = ai.target, tAir = t && isAirborne(t);
+  if (t && !tAir) { gx = t.pos.x; gz = t.pos.z; stopAt = BOT_STOP[type]; cruise = type === 'tank' ? 12 : 20; }
   else {
     let wp = ai.pts[ai.i];
     while (wp && Math.hypot(wp.x - v.pos.x, wp.z - v.pos.z) < (ai.i === ai.pts.length - 1 ? 8 : 28)) { ai.i++; ai.stuckN = 0; wp = ai.pts[ai.i]; }
     if (!wp) {
-      // arrived: wait a little, then on to another spot in the enemy base
-      ai.mode = 'park'; ai.parkT += dt;
-      if (ai.parkT > 12 + Math.random() * 10) { v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); return; }
-    } else { ai.mode = 'go'; gx = wp.x; gz = wp.z; if (ai.i === ai.pts.length - 1) cruise = Math.min(cruise, 14); }
+      ai.mode = 'park'; ai.parkT += dt;                                                      // arrived (or in the hangar)
+      if (!ai.repair && ai.parkT > 12 + Math.random() * 10) { v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); return; }
+    } else { ai.mode = 'go'; gx = wp.x; gz = wp.z; if (ai.i === ai.pts.length - 1) cruise = Math.min(cruise, ai.repair ? 6 : 14); }
+    if (tAir) cruise = Math.min(cruise, type === 'tank' ? 0 : 12);                         // slow down to shoot at the aircraft
   }
+  if (tAir && type !== 'tank' && Math.hypot(t.pos.x - v.pos.x, t.pos.z - v.pos.z) > SEE * 0.6) { gx = t.pos.x; gz = t.pos.z; cruise = BOT_SPEED[type][0]; stopAt = 0; }   // out of reach: chase it
   // ── steering, around obstacles and water; backing out when stuck
   let thr = 0, steer = 0;
   if (gx !== undefined) {
@@ -5879,9 +5930,9 @@ function botDrive(v, dt) {
     const err = wrap(want - v.h);
     steer = Math.max(-1, Math.min(1, err * 2.2));
     const sharp = Math.abs(err) > 0.8 ? 9 : Math.abs(err) > 0.4 ? 18 : cruise;
-    const tgt = Math.min(cruise, sharp, stopAt ? Math.max(0, (dist - stopAt) * 0.5) : Math.max(4, dist * 0.6));
+    const tgt = Math.min(cruise, sharp, stopAt ? Math.max(0, (dist - stopAt) * 0.5) : Math.max(cruise ? 4 : 0, dist * 0.6));
     thr = v.speed < tgt - 0.5 ? 1 : v.speed > tgt + 1.5 ? -1 : 0;
-    if (stopAt && dist < stopAt * 0.5) { thr = -1; steer = -steer; }                 // too close: back off
+    if (stopAt && dist < stopAt * 0.5) { thr = -1; steer = -steer; }
     ai.checkT += dt;
     if (ai.checkT > 1.5) {
       if (ai.revT <= 0 && thr > 0 && ai.lastPos.distanceTo(v.pos) < 1.5) {
@@ -5891,15 +5942,14 @@ function botDrive(v, dt) {
       ai.lastPos.copy(v.pos); ai.checkT = 0;
     }
     if (ai.revT > 0) { ai.revT -= dt; thr = -1; steer = ai.revS; }
-  } else thr = v.speed > 0.5 ? -1 : 0;
+  } else thr = v.speed > 0.5 ? -1 : v.speed < -0.5 ? 1 : 0;
   botPhysics(v, dt, thr, steer);
-  // ── weapons
-  if (t) { if (type === 'tank') botTankGun(v, t, dt); else autoShoot(v, t, dt); }
+  if (t) { if (type === 'tank') botTankGun(v, t, dt); else autoShoot(v, t, dt, SEE); }
   else { v.f1 = 0; v.aimYaw = wrap(v.aimYaw + Math.max(-1.5 * dt, Math.min(1.5 * dt, wrap(v.h - v.aimYaw)))); v.aimPitch *= 0.9; }
   updateVis(v, dt);
-  ai.sendT -= dt;
-  if (ai.sendT <= 0) { ai.sendT = ai.mode === 'park' && !t ? 0.4 : 0.08; socket.emit('ast', v.vid, stateOf(v)); }
+  botSend(v, dt, ai.mode === 'park' && !t ? 0.4 : 0.08);
 }
+function botSend(v, dt, every) { v.ai.sendT = (v.ai.sendT || 0) - dt; if (v.ai.sendT <= 0) { v.ai.sendT = every; socket.emit('ast', v.vid, stateOf(v)); } }
 function botPhysics(v, dt, thr, steer) {
   const [maxF, maxR, acc, rad] = BOT_SPEED[v.type] || BOT_SPEED.jeep;
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
@@ -5923,7 +5973,7 @@ function botPhysics(v, dt, thr, steer) {
   v.pos.y = restY(gf, v.p, v.r);
   v.tpos.copy(v.pos); v.th = v.h;
 }
-// the tank's gun: turn the turret onto the target (leading a moving one), settle, fire; a shell every ~4–5 s
+// the tank's gun: turn the turret onto the target (leading it), settle, fire; a shell every ~4–5 s
 function botTankGun(v, t, dt) {
   const ai = v.ai;
   v.vis.g.updateMatrixWorld(true);
@@ -5931,16 +5981,279 @@ function botTankGun(v, t, dt) {
   const dist = o.distanceTo(t.pos), lead = dist / SPEC.shell.speed;
   const ax = t.pos.x + Math.sin(t.h) * (t.speed || 0) * lead, az = t.pos.z + Math.cos(t.h) * (t.speed || 0) * lead;
   const want = Math.atan2(ax - o.x, az - o.z), wantP = Math.atan2(t.pos.y + 1.2 - o.y, Math.hypot(ax - o.x, az - o.z));
-  v.aimYaw = wrap(v.aimYaw + Math.max(-0.9 * dt, Math.min(0.9 * dt, wrap(want - v.aimYaw))));           // a turret turns slowly
-  v.aimPitch += (Math.max(-0.15, Math.min(0.35, wantP)) - v.aimPitch) * Math.min(1, dt * 4);
+  v.aimYaw = wrap(v.aimYaw + Math.max(-0.9 * dt, Math.min(0.9 * dt, wrap(want - v.aimYaw))));
+  v.aimPitch += (Math.max(-0.15, Math.min(0.6, wantP)) - v.aimPitch) * Math.min(1, dt * 4);
   ai.reload -= dt; ai.losT += dt;
   if (ai.losT > 0.5) { ai.losT = 0; ai.los = autoSees(v, t); if (!ai.los) ai.blindT = (ai.blindT || 0) + 0.5; else ai.blindT = 0; if (ai.blindT > 5) { ai.target = null; return; } }
-  if (ai.reload > 0 || !ai.los || Math.abs(wrap(want - v.aimYaw)) > 0.025 || Math.abs(v.speed) > 4) return;
+  if (ai.reload > 0 || !ai.los || Math.abs(wrap(want - v.aimYaw)) > 0.025 || Math.abs(v.speed) > 4 || wantP > 0.62) return;
   ai.reload = 4 + Math.random() * 1.5;
-  const miss = Math.min(0.03, dist / 12000);                                                             // farther = less accurate
+  const miss = Math.min(0.03, dist / 12000);
   const dir = fwd(v.aimYaw + (Math.random() - .5) * miss, v.aimPitch + (Math.random() - .5) * miss, new THREE.Vector3());
   fireShot('shell', o.clone(), dir, { owner: v.vid });
   particles.muzzle(o, dir); audio.at(gunSound(), o, 1.0, 1, 1400);
+}
+// machine-gun nest: turns and fires at whatever enemy comes in reach, aircraft first
+function botGunner(v, dt) {
+  const ai = v.ai || (v.ai = { scanT: 0, losT: 0, los: true, fireAcc: 0 });
+  ai.scanT -= dt;
+  if (ai.scanT <= 0) { ai.scanT = 0.5; if (ai.target && (!ai.target.alive || ai.target.pos.distanceTo(v.pos) > 380)) ai.target = null; if (!ai.target) ai.target = botTarget(v, 340, { air: true, airBonus: 0.4 }); }
+  if (ai.target && v.vis.tip) autoShoot(v, ai.target, dt, 340); else v.f1 = 0;
+  updateVis(v, dt); botSend(v, dt, ai.target ? 0.1 : 0.5);
+}
+// where an aircraft goes hunting: the nearest enemy machine outside the enemy ПВО; when every enemy sits under
+// the ПВО umbrella, it goes in anyway (commit) — flares ready — so a match never stalls
+function botHunt(v) {
+  let best = null, bd = Infinity, bestIn = null, bdIn = Infinity;
+  for (const o of vehicles.values()) {
+    if (o.team === v.team || !o.alive || o.dead || isAirborne(o)) continue;
+    const d = Math.hypot(o.pos.x - v.pos.x, o.pos.z - v.pos.z);
+    if (samNear(v.team, o.pos.x, o.pos.z, -80)) { if (d < bdIn) { bdIn = d; bestIn = o; } }
+    else if (d < bd) { bd = d; best = o; }
+  }
+  const o = best || bestIn;
+  if (!o) return { x: (Math.random() - .5) * 1200, z: (Math.random() - .5) * 900, commit: false };
+  return { x: o.pos.x + (Math.random() - .5) * 200, z: o.pos.z + (Math.random() - .5) * 200, commit: !best };
+}
+// ── aircraft: shared flight helper. Turns toward a heading, holds a height above the ground, keeps out of enemy ПВО.
+function botFly(v, dt, wantH, wantY, wantS, turnRate, climb) {
+  // ПВО: steer away from enemy SAM sites (they reach 1.5 km) — unless going in on purpose
+  if (!isB2(v) && !v.ai.commit) for (const sm of world.samSites) {
+    if (sm.team === v.team) continue;
+    const dx = v.pos.x - sm.x, dz = v.pos.z - sm.z, d = Math.hypot(dx, dz);
+    if (d < SAM_RANGE + 250) { const away = Math.atan2(dx, dz); const k = Math.min(1, (SAM_RANGE + 250 - d) / 350); wantH = wantH + wrap(away - wantH) * k; }
+  }
+  const err = wrap(wantH - v.h), yr = Math.max(-turnRate, Math.min(turnRate, err * 1.6));
+  v.h = wrap(v.h + yr * dt);
+  v.speed += Math.max(-25 * dt, Math.min(18 * dt, wantS - v.speed));
+  // ground ahead: look 4 s along the way
+  let ground = Math.max(0, H(v.pos.x, v.pos.z));
+  for (const s of [1, 2, 4]) ground = Math.max(ground, H(v.pos.x + Math.sin(v.h) * v.speed * s, v.pos.z + Math.cos(v.h) * v.speed * s));
+  const ty = Math.max(wantY, ground + 25);
+  const vy = Math.max(-climb, Math.min(climb, (ty - v.pos.y) * 0.8));
+  v.pos.x += Math.sin(v.h) * v.speed * dt; v.pos.z += Math.cos(v.h) * v.speed * dt; v.pos.y += vy * dt;
+  v.p += (Math.atan2(vy, Math.max(20, v.speed)) - v.p) * Math.min(1, dt * 3);
+  v.r += (-yr * 0.9 - v.r) * Math.min(1, dt * 3);
+  v.tpos.copy(v.pos); v.th = v.h;
+  return { err, ground };
+}
+function botHeli(v, dt) {
+  const ai = v.ai || (v.ai = { scanT: 0, gunT: 0, hellT: 2, podT: 0, rearmT: 0, sendT: 0 });
+  v.thr = 1; v.f2 = 1;
+  const home = BASES[v.team];
+  const empty = v.rk <= 0 && v.bombs <= 0;
+  // rearm: fly home, set down, wait 30 s
+  if (empty || ai.rearming) {
+    ai.rearming = true;
+    const pad = ai.pad || { x: home.x, z: home.z }, d = Math.hypot(pad.x - v.pos.x, pad.z - v.pos.z);
+    if (v.air) {
+      const gy = Math.max(0, H(v.pos.x, v.pos.z));
+      if (d > 20) botFly(v, dt, Math.atan2(pad.x - v.pos.x, pad.z - v.pos.z), gy + 60, Math.min(60, d * 0.5), 1.2, 10);
+      else { v.speed *= 0.9; v.pos.y = Math.max(gy + 1.9, v.pos.y - 6 * dt); v.p *= 0.9; v.r *= 0.9; if (v.pos.y <= gy + 1.95) { v.air = false; v.speed = 0; } }
+    } else if ((ai.rearmT += dt) > 30) { v.rk = HELI.HELL; v.bombs = HELI.HYDRA; ai.rearmT = 0; ai.rearming = false; }
+    v.f1 = v.air ? 1 : 0; updateVis(v, dt); botSend(v, dt, 0.1); return;
+  }
+  if (!v.air) { ai.pad = ai.pad || { x: v.pos.x, z: v.pos.z }; v.air = true; v.pos.y += 1; }
+  ai.scanT -= dt;
+  if (ai.scanT <= 0) {
+    ai.scanT = 0.6;
+    if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > 1600)) ai.target = null;
+    const t2 = botTarget(v, 1300, { air: true, ships: true, airBonus: 0.7 });
+    if (t2 && (!ai.target || t2.pos.distanceTo(v.pos) < ai.target.pos.distanceTo(v.pos) * 0.7)) ai.target = t2;
+    ai.huntT = (ai.huntT || 0) - 0.6;
+    if (!ai.goal || ai.huntT <= 0 || Math.hypot(ai.goal.x - v.pos.x, ai.goal.z - v.pos.z) < 80) { ai.goal = botHunt(v); ai.commit = ai.goal.commit; ai.huntT = 10; }
+  }
+  const t = ai.target, gy = Math.max(0, H(v.pos.x, v.pos.z));
+  let wantH, wantS, wantY = gy + 70;
+  if (t) {
+    const d = Math.hypot(t.pos.x - v.pos.x, t.pos.z - v.pos.z), stand = isAirborne(t) ? 300 : 500;
+    wantH = Math.atan2(t.pos.x - v.pos.x, t.pos.z - v.pos.z);
+    wantS = d > stand + 80 ? 55 : d < stand - 120 ? -8 : 4;                                  // stand off and hover
+    if (isAirborne(t)) wantY = Math.max(wantY, t.pos.y);
+  } else { wantH = Math.atan2(ai.goal.x - v.pos.x, ai.goal.z - v.pos.z); wantS = 55; }
+  // the stand-off can mean backing up: botFly only moves forward, so slide back by hand
+  const back = wantS < 0 ? -wantS : 0;
+  const f = botFly(v, dt, wantH, wantY, Math.max(0, wantS), HELI.YAW, 9);
+  if (back) { v.pos.x -= Math.sin(v.h) * back * dt; v.pos.z -= Math.cos(v.h) * back * dt; }
+  v.p = Math.max(-0.3, Math.min(0.25, -v.speed / HELI.VF * 0.28));
+  // weapons
+  ai.gunT -= dt; ai.hellT -= dt; ai.podT -= dt;
+  if (t && autoSeesCheap(v, t)) {
+    v.vis.g.updateMatrixWorld(true); const M = v.vis.g.matrixWorld;
+    const d = t.pos.distanceTo(v.pos);
+    if (d < 900 && ai.gunT <= 0) {
+      ai.gunT = HELI.GUN_RATE;
+      const o = _v1.copy(v.vis.chin).applyMatrix4(M).clone(), tp = t.pos.clone(); tp.y += 1;
+      const dir = tp.sub(o).normalize(); dir.x += (Math.random() - .5) * 0.02; dir.y += (Math.random() - .5) * 0.02; dir.z += (Math.random() - .5) * 0.02; dir.normalize();
+      v.aimYaw = Math.atan2(dir.x, dir.z); v.aimPitch = Math.asin(dir.y);
+      fireShot('chain', o.addScaledVector(dir, 1.6), dir, { owner: v.vid }); if (Math.random() < 0.4) audio.at('shoot', o, 0.4, 1.5, 900);
+    }
+    if (v.rk > 0 && ai.hellT <= 0 && d < 1800 && Math.abs(f.err) < 0.5) {
+      ai.hellT = 3 + Math.random() * 2; v.rk--; v.railSide = 1 - (v.railSide || 0);
+      const o = _v1.copy(v.vis.rails[v.railSide]).applyMatrix4(M).clone();
+      fireShot('hellfire', o, t.pos.clone().sub(o).normalize(), { owner: v.vid, tv: t.vid }); audio.at('shoot', o, 0.6, 0.5, 1500);
+    }
+    if (!isAirborne(t) && v.bombs > 0 && ai.podT <= 0 && d < 800 && Math.abs(f.err) < 0.06) {
+      ai.podT = 0.35; v.bombs--; v.podSide = 1 - (v.podSide || 0);
+      const o = _v1.copy(v.vis.pods[v.podSide]).applyMatrix4(M).clone(), dir = t.pos.clone().sub(o).normalize();
+      fireShot('hydra', o, dir, { owner: v.vid }); audio.at('shoot', o, 0.5, 0.7, 1200);
+    }
+  }
+  botFlares(v, dt); v.f1 = 1; updateVis(v, dt); botSend(v, dt, 0.08);
+}
+const autoSeesCheap = (v, t) => { const now = performance.now(); v.ai.seeC = v.ai.seeC || {}; const c = v.ai.seeC[t.vid]; if (c && now - c.t < 400) return c.ok; const ok = autoSees(v, t); v.ai.seeC[t.vid] = { t: now, ok }; return ok; };
+function botJet(v, dt) {
+  const ai = v.ai || (v.ai = { scanT: 0, gunT: 0, rkT: 3, bombT: 0, sendT: 0, roll: 0 });
+  const b2 = isB2(v);
+  // take-off run: straight ahead off the apron and up
+  if (!v.air) {
+    v.speed = Math.min(80, v.speed + 14 * dt); v.thr = 1;
+    v.pos.x += Math.sin(v.h) * v.speed * dt; v.pos.z += Math.cos(v.h) * v.speed * dt;
+    const gy = Math.max(0, H(v.pos.x, v.pos.z));
+    if (v.speed > 55) { v.air = true; v.pos.y = gy + 3; } else v.pos.y = gy + 1.9;
+    v.f1 = v.air ? 1 : 0; updateVis(v, dt); botSend(v, dt, 0.08); return;
+  }
+  ai.scanT -= dt;
+  if (ai.scanT <= 0) {
+    ai.scanT = 0.6;
+    if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > 3200)) ai.target = null;
+    if (!ai.target || ai.target.type === 'ship' || !isAirborne(ai.target)) {
+      // fighters go for aircraft first; the bomber wants ground targets outside the enemy ПВО (it is invisible to it, so anywhere)
+      const air = b2 ? null : botTarget(v, 2800, { air: true, ground: false, airBonus: 1 });
+      const gnd = (b2 ? v.bombs > 0 : true) ? botTarget(v, 2600, { ground: true, ships: true }) : null;
+      ai.target = air || (gnd && (b2 || !samNear(v.team, gnd.pos.x, gnd.pos.z, -100)) ? gnd : null) || ai.target;
+    }
+    ai.huntT = (ai.huntT || 0) - 0.6;
+    if (!ai.goal || ai.huntT <= 0 || Math.hypot(ai.goal.x - v.pos.x, ai.goal.z - v.pos.z) < 150) { ai.goal = botHunt(v); ai.commit = ai.goal.commit; ai.huntT = 12; }
+  }
+  const t = ai.target, gy = Math.max(0, H(v.pos.x, v.pos.z));
+  let wantH, wantY = gy + (b2 ? 380 : 180), wantS = b2 ? 110 : 150, attack = false;
+  if (t) {
+    const flying = isAirborne(t), lead = t.pos.distanceTo(v.pos) / 600;
+    const tx = t.pos.x + Math.sin(t.h) * (t.speed || 0) * lead, tz = t.pos.z + Math.cos(t.h) * (t.speed || 0) * lead;
+    const dh = Math.hypot(tx - v.pos.x, tz - v.pos.z);
+    wantH = Math.atan2(tx - v.pos.x, tz - v.pos.z);
+    if (flying) { wantY = t.pos.y; wantS = 165; attack = true; }
+    else if (b2) wantY = gy + 380;
+    else if (dh < 1600 && dh > 280) { wantY = t.pos.y + Math.max(60, dh * 0.22); attack = true; }   // strafing dive
+    else if (dh <= 280) wantY = gy + 200;                                                        // pull up and go round
+  } else wantH = Math.atan2(ai.goal.x - v.pos.x, ai.goal.z - v.pos.z);
+  const f = botFly(v, dt, wantH, wantY, wantS, b2 ? 0.35 : 0.75, b2 ? 12 : 45);
+  ai.gunT -= dt; ai.rkT -= dt; ai.bombT -= dt;
+  if (t) {
+    const d = t.pos.distanceTo(v.pos);
+    const nose = fwd(v.h, v.p, _v4), to = _v5.copy(t.pos).sub(v.pos).normalize(), ang = Math.acos(Math.max(-1, Math.min(1, nose.dot(to))));
+    if (!b2 && attack && ang < 0.07 && d < 750 && ai.gunT <= 0) {
+      ai.gunT = 0.08; const o = v.pos.clone().addScaledVector(nose, 9);
+      const dir = to.clone(); dir.x += (Math.random() - .5) * 0.015; dir.y += (Math.random() - .5) * 0.015; dir.normalize();
+      fireShot('cannon', o, dir, { owner: v.vid, inherit: nose.clone().multiplyScalar(v.speed) }); if (Math.random() < 0.3) audio.at('shoot', o, 0.5, 1.6, 1200);
+    }
+    if (!b2 && v.rk > 0 && ai.rkT <= 0 && ang < 0.2 && d < 1900 && d > 200 && autoSeesCheap(v, t)) {
+      ai.rkT = 4 + Math.random() * 2; v.rk--;
+      const o = v.pos.clone().addScaledVector(nose, 6); o.y -= 1.2;
+      fireShot('rocket', o, to.clone(), { owner: v.vid, tv: t.vid }); audio.at('shoot', o, 0.6, 0.6, 1500);
+    }
+    // bombs: release when the fall carries them onto the target
+    if (!isAirborne(t) && v.bombs > 0 && ai.bombT <= 0) {
+      const agl = v.pos.y - Math.max(0, H(t.pos.x, t.pos.z)), fall = Math.sqrt(Math.max(1, 2 * agl / GRAV));
+      const lx = v.pos.x + Math.sin(v.h) * v.speed * fall, lz = v.pos.z + Math.cos(v.h) * v.speed * fall;
+      if (Math.hypot(lx - t.pos.x, lz - t.pos.z) < (b2 ? 45 : 25)) {
+        ai.bombT = b2 ? 0.12 : 0.7; v.bombs--;
+        const o = v.pos.clone(); o.y -= 1.6;
+        fireShot(b2 ? 'b2bomb' in SPEC ? 'b2bomb' : 'bomb' : 'bomb', o, new THREE.Vector3(0, -1, 0), { owner: v.vid, inherit: fwd(v.h, v.p, new THREE.Vector3()).multiplyScalar(v.speed) });
+      }
+    }
+  }
+  if (v.pos.y < Math.max(0, H(v.pos.x, v.pos.z)) + 1.5) { droneBoomAt(v, v.pos.clone()); return; }   // flew into a hill
+  botFlares(v, dt); v.f1 = 1; v.thr = 1; updateVis(v, dt); botSend(v, dt, 0.08);
+}
+function droneBoomAt(v, pt) {
+  if (v.type === 'drone') { hitFrom = v.vid; droneBoom(v, pt, null); hitFrom = null; return; }
+  if (v.crashSent) return;
+  particles.explosion(pt, 2); audio.boom(pt, 1.4); crashMine(v, 'crash');
+}
+// a bot aircraft with a SAM coming: flares (3 per sortie), like a player would
+function botFlares(v, dt) {
+  const ai = v.ai; ai.flareCd = (ai.flareCd || 0) - dt; if (ai.flares == null) ai.flares = 3;
+  if (ai.flares <= 0 || ai.flareCd > 0) return;
+  if (!sams.some(m => m.target === v.vid && !m.decoy && m.pos.distanceTo(v.pos) < 400)) return;
+  ai.flares--; ai.flareCd = 2;
+  for (let i = 0; i < 6; i++) particles.flare(v.pos, _v1.set((Math.random() - .5) * 30, -6 - Math.random() * 8, (Math.random() - .5) * 30));
+  for (const m of sams) if (m.target === v.vid && !m.decoy && Math.random() < 0.75) { m.decoy = { pos: v.pos.clone().add(_v2.set(0, -30, 0)) }; }
+  for (const sh of shots) if (sh.tv === v.vid && (sh.k === 'rocket' || sh.k === 'hellfire' || sh.hm) && Math.random() < 0.7) { sh.tv = null; sh.target = null; }
+}
+// FPV: waits at home (no battery spent) until an enemy comes within 1.5 km, then flies at it and blows up on it
+function botDrone(v, dt) {
+  const ai = v.ai || (v.ai = { scanT: 0, sendT: 0 });
+  ai.scanT -= dt;
+  if (ai.scanT <= 0) { ai.scanT = 0.5; if (ai.target && (!ai.target.alive || ai.target.dead)) ai.target = null; if (!ai.target) ai.target = botTarget(v, 1500, { ground: true, ships: true, air: true, airBonus: 1.5 }); }
+  const t = ai.target;
+  if (!t) { if (!v.air) { botSend(v, dt, 0.5); return; } }
+  else if (!v.air) { v.air = true; v.pos.y += 1; v.speed = 0; }
+  if (!v.air) return;
+  v.bat -= dt;
+  const tp = t ? t.pos : v.pos, d = t ? Math.hypot(tp.x - v.pos.x, tp.z - v.pos.z) : 0, gy = Math.max(0, H(v.pos.x, v.pos.z));
+  const wantH = t ? Math.atan2(tp.x - v.pos.x, tp.z - v.pos.z) : v.h;
+  const wantY = v.bat <= 0 ? -50 : t ? (d > 120 ? Math.max(gy + 30, tp.y + 20) : tp.y + 1) : gy + 20;
+  v.h = wrap(v.h + Math.max(-2.5 * dt, Math.min(2.5 * dt, wrap(wantH - v.h))));
+  v.speed += ((t ? 40 : 0) - v.speed) * Math.min(1, dt * 1.2);
+  const vy = Math.max(-14, Math.min(9, (wantY - v.pos.y) * 1.2));
+  const step = _v1.set(Math.sin(v.h) * v.speed * dt, vy * dt, Math.cos(v.h) * v.speed * dt), L = step.length();
+  if (L > 0.001) {
+    _o3[0] = v.pos.x; _o3[1] = v.pos.y; _o3[2] = v.pos.z; _d3[0] = step.x / L; _d3[1] = step.y / L; _d3[2] = step.z / L;
+    const hit = castRay(_o3, _d3, L + 0.9, v.vid, { step: 2, noAnim: true });
+    if (hit) { hitFrom = v.vid; droneBoom(v, new THREE.Vector3(_o3[0] + _d3[0] * hit.t, _o3[1] + _d3[1] * hit.t, _o3[2] + _d3[2] * hit.t), hit); hitFrom = null; return; }
+  }
+  v.pos.add(step);
+  if (t && t.pos.distanceTo(v.pos) < 5) { hitFrom = v.vid; droneBoom(v, v.pos.clone(), { kind: 'veh', v: t }); hitFrom = null; return; }
+  if (v.pos.y < gy + 0.3) { droneBoomAt(v, v.pos.clone()); return; }
+  v.p = Math.atan2(vy, Math.max(4, v.speed)); v.r *= 0.9;
+  v.f1 = 1; v.f2 = 1; v.tpos.copy(v.pos); v.th = v.h; updateVis(v, dt); botSend(v, dt, 0.08);
+}
+// warship: sails along its coast towards the enemy side and back, shelling and firing rocket salvos at what it sees
+function botShip(v, dt) {
+  const ai = v.ai || (v.ai = { scanT: 0, reload: 3, rkT: 10, sendT: 0, dir: 1, home: v.pos.clone() });
+  ai.scanT -= dt;
+  if (ai.scanT <= 0) { ai.scanT = 0.8; if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > 1500)) ai.target = null; if (!ai.target) ai.target = botTarget(v, 1300, { ground: true, ships: true, air: true, airBonus: 0.9 }); }
+  // patrol line: from home towards the enemy's side of the map, then back
+  const goalX = ai.dir > 0 ? -ai.home.x * 0.85 : ai.home.x;
+  let wantH = Math.atan2(goalX - v.pos.x, ai.home.z - v.pos.z);
+  if (Math.abs(goalX - v.pos.x) < 80) ai.dir = -ai.dir;
+  const t = ai.target;
+  // keep to deep water: try headings left and right of the wanted one
+  const deep = (a, d) => H(v.pos.x + Math.sin(a) * d, v.pos.z + Math.cos(a) * d) < -4;
+  if (!deep(wantH, 60) || !deep(wantH, 120)) for (const da of [0.4, -0.4, 0.8, -0.8, 1.3, -1.3, 2, -2, 3]) if (deep(wantH + da, 60) && deep(wantH + da, 110)) { wantH += da; break; }
+  const err = wrap(wantH - v.h), yr = Math.max(-0.12, Math.min(0.12, err * 0.5));
+  const want = t && t.pos.distanceTo(v.pos) < 700 ? 6 : 16;
+  v.speed += Math.max(-1.4 * dt, Math.min(1.0 * dt, want - v.speed));
+  const nh = wrap(v.h + yr * dt), nx = v.pos.x + Math.sin(nh) * v.speed * dt, nz = v.pos.z + Math.cos(nh) * v.speed * dt;
+  let ok = true; for (const off of [22, 0, -22]) if (H(nx + Math.sin(nh) * off, nz + Math.cos(nh) * off) > -3.5) ok = false;
+  for (const o of vehicles.values()) if (o !== v && o.type === 'ship' && o.alive && Math.hypot(nx - o.pos.x, nz - o.pos.z) < 26) ok = false;
+  if (ok) { v.pos.x = nx; v.pos.z = nz; v.h = nh; } else { v.speed *= Math.exp(-4 * dt); v.h = wrap(v.h + 0.25 * dt); }
+  v.pos.y = 0; v.r += ((-yr * Math.abs(v.speed) * 0.05) - v.r) * (1 - Math.exp(-1.5 * dt)); v.f1 = +(yr / 0.13).toFixed(2);
+  v.tpos.copy(v.pos); v.th = v.h;
+  ai.reload -= dt; ai.rkT -= dt;
+  if (t) {
+    const want2 = Math.atan2(t.pos.x - v.pos.x, t.pos.z - v.pos.z), dist = Math.hypot(t.pos.x - v.pos.x, t.pos.z - v.pos.z);
+    v.aimYaw = wrap(v.aimYaw + Math.max(-0.7 * dt, Math.min(0.7 * dt, wrap(want2 - v.aimYaw))));
+    v.aimPitch += (Math.max(-0.3, Math.min(0.6, Math.atan2(t.pos.y + 1 - 5, dist))) - v.aimPitch) * Math.min(1, dt * 3);
+    if (ai.reload <= 0 && Math.abs(wrap(want2 - v.aimYaw)) < 0.03 && autoSeesCheap(v, t)) {
+      v.vis.g.updateMatrixWorld(true); let fired = 0;
+      for (let i = 0; i < 3; i++) {
+        if (Math.abs(wrap(v.aimYaw - v.h - TURRETS[i].rest)) > ARC) continue;
+        for (const tip of v.vis.turrets[i].tips) { const o = tip.getWorldPosition(new THREE.Vector3()); const dir = fwd(v.aimYaw + (Math.random() - .5) * 0.02, v.aimPitch + (Math.random() - .5) * 0.015, new THREE.Vector3()); fireShot('navshell', o, dir, { owner: v.vid }); particles.muzzle(o, dir); fired++; }
+      }
+      if (fired) { ai.reload = 6; audio.at(gunSound(), v.pos, 1.2, 0.85, 2200); }
+    }
+    if (ai.rkT <= 0 && dist > 150 && autoSeesCheap(v, t)) {
+      ai.rkT = 36; v.vis.g.updateMatrixWorld(true);
+      for (let i = 0; i < 6; i++) setTimeout(() => {
+        if (!v.alive || !t.alive) return;
+        const o = _v2.set(-1.05 + (i % 3) * 1.05, 8.3, -7).applyMatrix4(v.vis.g.matrixWorld).clone();
+        fireShot('navrocket', o, new THREE.Vector3(Math.sin(v.h) * -0.3, 1, Math.cos(v.h) * -0.3).normalize(), { owner: v.vid, target: t.pos.clone(), tv: t.vid, hm: true });
+      }, i * 180);
+    }
+  }
+  updateVis(v, dt); botSend(v, dt, 0.1);
 }
 
 // ── P: a big map with a locator — click where the L9 should drive itself
