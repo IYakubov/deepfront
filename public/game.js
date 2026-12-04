@@ -5673,8 +5673,9 @@ function autoCostGrid(team) {
   autoCost = { world, team, c };
   return c;
 }
-function autoPath(sx, sz, dx, dz, team) {
+function autoPath(sx, sz, dx, dz, team, danger) {
   const c = autoCostGrid(team), N = AGX * AGZ;
+  const dz_ = danger && danger.length ? dangerGrid(danger) : null;
   const cell = (x, z) => Math.max(0, Math.min(AGZ - 1, Math.floor((z + MAP_Z) / AG))) * AGX + Math.max(0, Math.min(AGX - 1, Math.floor((x + MAP_X) / AG)));
   const s = cell(sx, sz), d = cell(dx, dz);
   const g = new Float32Array(N).fill(Infinity), from = new Int32Array(N).fill(-1), done = new Uint8Array(N);
@@ -5694,6 +5695,7 @@ function autoPath(sx, sz, dx, dz, team) {
       // right by the start and the goal buildings are close: let it squeeze through there
       if (cm === Infinity && (Math.max(Math.abs(i - sxI), Math.abs(k - szI)) <= 3 || Math.max(Math.abs(i - hx), Math.abs(k - hz)) <= 3)) cm = 4;
       if (cm === Infinity || done[m]) continue;
+      if (dz_) cm += dz_[m];
       const ng = g[n] + w * ((c[n] === Infinity ? 4 : c[n]) + cm) / 2;
       if (ng < g[m]) { g[m] = ng; from[m] = n; push(m, ng + heur(m)); }
     }
@@ -5711,9 +5713,21 @@ function autoFreeNear(p) {
   }
   return { x: p.x, z: p.z };
 }
+// extra path cost around dangerous places: where machines of this team died, where enemies shot from
+function dangerGrid(list) {
+  const out = new Float32Array(AGX * AGZ);
+  for (const p of list) {
+    const r = Math.ceil(p.r / AG), ci = Math.floor((p.x + MAP_X) / AG), ck = Math.floor((p.z + MAP_Z) / AG);
+    for (let k = ck - r; k <= ck + r; k++) for (let i = ci - r; i <= ci + r; i++) {
+      if (i < 0 || k < 0 || i >= AGX || k >= AGZ) continue;
+      const d = Math.hypot(i - ci, k - ck) * AG; if (d < p.r) out[k * AGX + i] += p.w * (1 - d / p.r);
+    }
+  }
+  return out;
+}
 function autoRoute(v) {
   const dest = v.autoDest ? autoFreeNear(v.autoDest) : autoHideSpot(v.team);
-  let pts = autoPath(v.pos.x, v.pos.z, dest.x, dest.z, v.team);
+  let pts = autoPath(v.pos.x, v.pos.z, dest.x, dest.z, v.team, v.bot ? botDanger(v.team) : null);
   if (!pts) {                                     // no way found: fall back to the road
     pts = []; const dir = Math.sign(dest.x - v.pos.x) || 1;
     for (let x = v.pos.x + dir * 40; (dest.x - x) * dir > 0; x += dir * 70) pts.push({ x, z: roadZ(x) });
@@ -5843,9 +5857,61 @@ function autoShoot(v, t, dt, range = AUTO_SEE) {
 // Drones: wait at home until an enemy comes within reach, then fly at it and blow up.
 // Ships: sail to the enemy coast, shell what they see, fire homing rocket salvos.
 // Aircraft keep out of enemy air defence (ПВО) range; the ПВО of the host shoots at bot aircraft too.
-const BOT_SEE = { tank: 450, jeep: 290, moto: 250 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
+const BOT_SEE = { tank: 560, jeep: 290, moto: 250 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
 const BOT_SPEED = { tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
 const isAirborne = o => (o.type === 'plane' || o.type === 'drone') && o.air;
+// ── the bots' shared memory, per team: where they died and where the enemy shot from, what they have seen
+const botMem = [{ deaths: [], threats: [], seen: new Map(), lastDir: 0 }, { deaths: [], threats: [], seen: new Map(), lastDir: 0 }];
+function botMemReset() { for (const m of botMem) { m.deaths.length = 0; m.threats.length = 0; m.seen.clear(); } }
+const MEM_T = 240000;                                    // memories fade after 4 minutes
+function botDanger(team) {
+  const m = botMem[team], now = performance.now(), out = [];
+  for (const d of m.deaths) if (now - d.t < MEM_T) out.push({ x: d.x, z: d.z, r: 260, w: 9 });
+  for (const d of m.threats) if (now - d.t < MEM_T) out.push({ x: d.x, z: d.z, r: d.r || 420, w: 5 });   // its field of fire
+  return out;
+}
+// a bot machine died (all browsers note it, so whoever runs the bots next knows too)
+function botNoteDeath(v, byId) {
+  if (!v || !v.bot) return;
+  const m = botMem[v.team], now = performance.now();
+  m.deaths.push({ x: v.pos.x, z: v.pos.z, t: now, type: v.type }); if (m.deaths.length > 12) m.deaths.shift();
+  const p = byId && room && room.players.find(q => q.id === byId), kv = p && vehicles.get(p.vid);
+  if (kv && kv.alive && !isAirborne(kv)) botNoteThreat(v.team, kv);
+}
+function botNoteThreat(team, o) {
+  const m = botMem[team], now = performance.now();
+  const r = o.type === 'tank' ? 480 : o.type === 'ship' ? 900 : o.type === 'gunner' ? 350 : 300;
+  const old = m.threats.find(t => Math.hypot(t.x - o.pos.x, t.z - o.pos.z) < 60);
+  if (old) { old.t = now; old.n++; return; }
+  m.threats.push({ x: o.pos.x, z: o.pos.z, t: now, r, n: 1, type: o.type, vid: o.vid }); if (m.threats.length > 10) m.threats.shift();
+}
+// where to attack: the enemy base, but each push from a different side, away from where we died;
+// a known camper is attacked from the flank, at gun range, not head-on
+function botObjective(v) {
+  const m = botMem[v.team], now = performance.now(), EB = BASES[1 - v.team], home = BASES[v.team];
+  const camp = m.threats.filter(t => now - t.t < MEM_T && t.n >= 1 && (t.type === 'tank' || t.type === 'gunner' || t.type === 'jeep' || t.type === 'moto')).sort((a, b) => b.t - a.t)[0];
+  const danger = botDanger(v.team);
+  const score = (x, z) => { let sc = 0; for (const d of danger) { const k = Math.hypot(x - d.x, z - d.z); if (k < d.r) sc += d.w * (1 - k / d.r); } return sc + Math.random() * 2; };
+  let best = null, bs = Infinity;
+  if (camp && v.type === 'tank' && Math.random() < 0.75) {
+    // a firing position beside the camper: 300–420 m away, off the line we came along last time
+    const base = Math.atan2(home.x - camp.x, home.z - camp.z);
+    for (let k = 0; k < 14; k++) {
+      const a = base + (k % 2 ? 1 : -1) * (0.6 + Math.random() * 1.2), r = 300 + Math.random() * 120;
+      const x = camp.x + Math.sin(a) * r, z = camp.z + Math.cos(a) * r;
+      if (H(x, z) < -0.5 || blocked(x, z, 4, {})) continue;
+      const sc = score(x, z) + (Math.sign(Math.sin(a - base)) === m.lastDir ? 3 : 0);
+      if (sc < bs) { bs = sc; best = { x, z, a: Math.sign(Math.sin(a - base)), flank: camp }; }
+    }
+    if (best) { m.lastDir = best.a; return best; }
+  }
+  for (let k = 0; k < 30; k++) {
+    const a = Math.random() * TAU, r = Math.random() * BASE_R * 0.65, x = EB.x + Math.cos(a) * r, z = EB.z + Math.sin(a) * r;
+    if (H(x, z) <= -0.5 || blocked(x, z, 4, {})) continue;
+    const sc = score(x, z); if (sc < bs) { bs = sc; best = { x, z }; }
+  }
+  return best || { x: EB.x, z: EB.z };
+}
 function botDest(v) {
   const EB = BASES[1 - v.team];
   for (let k = 0; k < 30; k++) {
@@ -5877,7 +5943,7 @@ function botDrive(v, dt) {
   if (v.type === 'ship') return botShip(v, dt);
   if (v.type === 'gunner') return botGunner(v, dt);
   if (!BOT_SPEED[v.type]) return;
-  if (!v.ai) { v.autoDest = botDest(v); v.ai = autoRoute(v); v.ai.reload = 2 + Math.random() * 2; v.ai.parkT = 0; }
+  if (!v.ai) { v.autoDest = botObjective(v); v.ai = autoRoute(v); v.ai.reload = 2 + Math.random() * 2; v.ai.parkT = 0; v.ai.obj = v.autoDest; }
   let ai = v.ai;
   const type = v.type, SEE = BOT_SEE[type];
   // ── decisions, twice a second: repair? defend home? what to shoot?
@@ -5898,6 +5964,8 @@ function botDrive(v, dt) {
     if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > (isAirborne(ai.target) && type !== 'tank' ? 800 : SEE * 1.35) || (isAirborne(ai.target) && type === 'tank' && !isHeli(ai.target)))) ai.target = null;
     // a tank only fights hovering helicopters and drones in the air; jeeps and motorcycles shoot at anything flying
     // aircraft are seen from further away (the Apache stands off at ~500 m): jeeps and motorcycles drive under them
+    // a threat that hit us: turn on it, even before seeing it
+    if (ai.hitBy && ai.hitBy.alive && performance.now() - ai.hitAt < 6000 && !ai.target) { ai.target = ai.hitBy; ai.losT = 0; ai.los = false; }
     // an aircraft in reach comes first — overhead it is the biggest danger; one further out only when nothing else is there
     let air = botTarget(v, type === 'tank' ? SEE : 700, { air: true, ground: false });
     if (air && type === 'tank' && !isHeli(air) && air.type !== 'drone') air = null;                 // a tank can't hit a jet
@@ -5909,13 +5977,19 @@ function botDrive(v, dt) {
   // ── where to go
   let gx, gz, cruise = BOT_SPEED[type][0], stopAt = 0;
   const t = ai.target, tAir = t && isAirborne(t);
-  if (t && !tAir) { gx = t.pos.x; gz = t.pos.z; stopAt = BOT_STOP[type]; cruise = type === 'tank' ? 12 : 20; }
+  if (t && !tAir) {
+    gx = t.pos.x; gz = t.pos.z; stopAt = BOT_STOP[type]; cruise = type === 'tank' ? 12 : 20;
+    // a tank with the enemy in sight fights from where it is (long range, a smaller target), it doesn't charge in
+    if (type === 'tank' && ai.los !== false) stopAt = Math.min(430, Math.max(BOT_STOP.tank, Math.hypot(gx - v.pos.x, gz - v.pos.z)));
+  }
   else {
     let wp = ai.pts[ai.i];
     while (wp && Math.hypot(wp.x - v.pos.x, wp.z - v.pos.z) < (ai.i === ai.pts.length - 1 ? 8 : 28)) { ai.i++; ai.stuckN = 0; wp = ai.pts[ai.i]; }
     if (!wp) {
       ai.mode = 'park'; ai.parkT += dt;                                                      // arrived (or in the hangar)
-      if (!ai.repair && ai.parkT > 12 + Math.random() * 10) { v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); return; }
+      if (ai.obj && ai.obj.flank && ai.parkT < 25) {                                           // at the firing spot: face the camper and wait for him
+        const fl = ai.obj.flank; v.aimYaw = wrap(v.aimYaw + Math.max(-0.9 * dt, Math.min(0.9 * dt, wrap(Math.atan2(fl.x - v.pos.x, fl.z - v.pos.z) - v.aimYaw))));
+      } else if (!ai.repair && ai.parkT > (ai.obj && ai.obj.flank ? 0 : 12 + Math.random() * 10)) { ai.obj = null; v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); return; }
     } else { ai.mode = 'go'; gx = wp.x; gz = wp.z; if (ai.i === ai.pts.length - 1) cruise = Math.min(cruise, ai.repair ? 6 : 14); }
     if (tAir) cruise = Math.min(cruise, type === 'tank' ? 0 : 12);                         // slow down to shoot at the aircraft
   }
@@ -7438,7 +7512,7 @@ function startPlaying(fromStart) {
   renderCmdList();
   centerMsg(fromStart ? 'ВЫБЕРИТЕ ТЕХНИКУ' : 'ВЫ В БОЮ', 'клик по своей технике — сесть в неё', 2600);
 }
-socket.on('matchStart', d => { matchStartAt = performance.now() + d.startAt; startPlaying(true); });
+socket.on('matchStart', d => { matchStartAt = performance.now() + d.startAt; botMemReset(); startPlaying(true); });
 socket.on('lateJoin', () => { matchStartAt = 0; startPlaying(false); });
 socket.on('vspawn', d => {
   const v = vehicles.get(d.vid); if (!v) return;
@@ -7488,6 +7562,10 @@ socket.on('repair', d => {
 socket.on('dmg', d => {
   const v = vehicles.get(d.vid); if (!v) return;
   v.hp = d.hp;
+  if (v.bot && d.by && d.dmg > 0 && d.kind !== 'repair') {         // a bot was hit: it knows where from, and so do its friends
+    const p = room && room.players.find(q => q.id === d.by), kv = p && vehicles.get(p.vid);
+    if (kv && kv.alive && kv.team !== v.team) { if (v.ai) { v.ai.hitBy = kv; v.ai.hitAt = performance.now(); } if (!isAirborne(kv)) botNoteThreat(v.team, kv); }
+  }
   const rv = room && room.vehicles.find(x => x.vid === d.vid); if (rv) rv.hp = d.hp;
   if (d.kind === 'repair') { if (d.vid === myVid && Math.random() < 0.3) particles.heal(v.pos); return; }
   const pt = d.pt ? new THREE.Vector3(...d.pt) : v.pos.clone();
@@ -7522,6 +7600,7 @@ function flushDamage(now) {
 }
 socket.on('vdead', d => {
   const v = vehicles.get(d.vid); if (!v) return;
+  botNoteDeath(v, d.by);
   destroyVis(v);
   const mine = d.vid === myVid;
   v.driver = null; v.gunner = null;

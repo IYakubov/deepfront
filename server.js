@@ -105,8 +105,30 @@ const BOT_NAMES = ['Беркут', 'Сокол', 'Гром', 'Кобра', 'Та
 const BOT_MAX = 12, BOT_TYPES = ['tank', 'jeep', 'moto', 'plane', 'ship', 'drone', 'gunner'];
 // which machine a bot takes next: ground first, then the Apache, jets, ships, the B-2, FPV drones, MG nests.
 // A team that has lost its ground machines keeps fighting with whatever is left.
-const BOT_ORDER = [x => x.type === 'tank', x => x.type === 'jeep', x => x.type === 'moto' && x.skin !== 'harley', x => x.type === 'plane' && x.skin === 'heli',
-  x => x.type === 'plane' && !x.skin, x => x.type === 'ship', x => x.type === 'plane' && x.skin === 'b2', x => x.type === 'drone', x => x.type === 'gunner'];
+// The pick adapts: a machine type that keeps dying is used less, and what killed it is answered with its counter
+// (a camping tank gets the Apache and the jets, aircraft get the machine-gun jeeps and fighters).
+const kindOf = x => x.skin === 'heli' ? 'heli' : x.skin === 'b2' ? 'b2' : x.type;
+const BOT_BASE = { tank: 5, jeep: 3.5, moto: 2.5, heli: 4.5, plane: 4, ship: 3, b2: 3, drone: 1.2, gunner: 0.3 };
+const BOT_COUNTER = {
+  tank: { heli: 3.5, plane: 2, b2: 2, drone: 1.5 }, jeep: { tank: 2, heli: 2 }, moto: { tank: 2, heli: 2 }, gunner: { tank: 2, heli: 2.5 },
+  heli: { jeep: 3, moto: 2, plane: 2.5 }, plane: { plane: 3, jeep: 2 }, ship: { plane: 2.5, heli: 2, b2: 2.5 }, drone: { jeep: 2, tank: 1 },
+};
+function botPick(r, b, free) {
+  const now = Date.now(), mem = (r.botMem = r.botMem || [{ loss: [], killer: [] }, { loss: [], killer: [] }])[b.team];
+  const recent = a => a.filter(e => now - e.t < 180000);
+  let best = null, bs = -Infinity;
+  for (const x of r.vehicles) {
+    if (!free(x) || x.skin === 'harley') continue;
+    const k = kindOf(x);
+    let sc = BOT_BASE[k] ?? 1;
+    sc -= 1.6 * recent(mem.loss).filter(e => e.k === k).length;                       // it keeps getting killed in these
+    for (const e of recent(mem.killer)) sc += ((BOT_COUNTER[e.k] || {})[k] || 0) * 0.8;   // answer what kills us
+    if (r.vehicles.some(o => o.bot && o.team === b.team && o.alive && kindOf(o) === k)) sc -= 1;   // mix the force
+    sc += Math.random() * 2;
+    if (sc > bs) { bs = sc; best = x; }
+  }
+  return best;
+}
 // the host adds bots one by one (each with its own callsign) and removes any of them with ✕
 function addBot(r, t) {
   r.bots = r.bots || [];
@@ -128,7 +150,7 @@ function botTick(r) {
     if (v) { if (v.auto !== host) { v.auto = host; changed = true; } continue; }
     if (!host || now < Math.max(b.nextAt, r.startAt)) continue;
     const free = x => x.team === b.team && x.alive && !x.spent && !x.driver && !x.gunner && !x.auto && BOT_TYPES.includes(x.type);
-    const pick = BOT_ORDER.map(f => r.vehicles.find(x => f(x) && free(x))).find(Boolean);
+    const pick = botPick(r, b, free);
     if (!pick) continue;
     pick.driver = b.id; pick.bot = b.id; pick.auto = host; b.vid = pick.vid; changed = true;
   }
@@ -218,6 +240,7 @@ function rebalance(r) {
 function startMatch(r) {
   clearInterval(r.tick);
   r.state = 'playing';
+  r.botMem = null;
   r.seed = Math.floor(Math.random() * 1e9);
   r.tickets = [MACHINES, MACHINES];
   r.vehicles = makeVehicles(r.map);
@@ -246,12 +269,19 @@ function endMatch(r) {
   io.to(r.code).emit('matchEnd', { winner, tickets: r.tickets });
   broadcastRoom(r);
 }
+function botLost(r, v, by) {
+  const mem = (r.botMem = r.botMem || [{ loss: [], killer: [] }, { loss: [], killer: [] }])[v.team], now = Date.now();
+  mem.loss.push({ k: kindOf(v), t: now }); if (mem.loss.length > 20) mem.loss.shift();
+  let kp = getP(r, by); if ((!kp || kp.team === v.team) && v.lastHitBy && now - v.lastHitAt < 15000) kp = getP(r, v.lastHitBy);
+  const kv = kp && kp.vid && r.vehicles.find(x => x.vid === kp.vid);
+  if (kv) { mem.killer.push({ k: kindOf(kv), t: now }); if (mem.killer.length > 20) mem.killer.shift(); }
+}
 function destroyVehicle(r, v, by, how) {
   if (!v.alive) return;
   v.alive = false; v.hp = 0;
   countMachines(r);
   const driver = getP(r, v.driver);
-  if (driver) { driver.deaths++; driver.vid = null; if (driver.bot) driver.nextAt = Date.now() + 4000; }
+  if (driver) { driver.deaths++; driver.vid = null; if (driver.bot) { driver.nextAt = Date.now() + 4000; botLost(r, v, by); } }
   const gunner = v.gunner && r.players.get(v.gunner);
   if (gunner) { gunner.deaths++; gunner.vid = null; }
   // credit: the shooter, or whoever hit it last in the past 15 s
