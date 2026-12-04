@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════
-//  WAR FRONT — combined-arms 3D browser battle
+//  ОПГ (Огонь по готовности) — combined-arms 3D browser battle
 //  Express + Socket.io: 6-digit rooms, lobby, vehicles, tickets, damage authority
 // ═══════════════════════════════════════════════════════
 const express = require('express');
@@ -103,13 +103,16 @@ function makeVehicles(map) {
 // Their machines are driven by the browser of a player who has the game open (the same one that moves the animals).
 const BOT_NAMES = ['Беркут', 'Сокол', 'Гром', 'Кобра', 'Тайфун', 'Вихрь', 'Ястреб', 'Медведь', 'Волк', 'Рысь', 'Кречет', 'Буран', 'Шквал', 'Сапсан', 'Барс', 'Кондор', 'Гюрза', 'Таран', 'Ураган', 'Варяг'];
 const BOT_MAX = 12, BOT_TYPES = ['tank', 'jeep', 'moto'];
-function setBotCount(r, t, n) {
-  r.botN = r.botN || [0, 0];
-  r.botN[t] = Math.max(0, Math.min(BOT_MAX, n | 0));
-  r.bots = [];
-  let k = 0;
-  for (const tm of [0, 1]) for (let i = 0; i < r.botN[tm]; i++) r.bots.push({ id: `bot:${tm}:${i}`, name: 'Бот ' + BOT_NAMES[k++ % BOT_NAMES.length], team: tm, vid: null, kills: 0, deaths: 0, dmg: 0, bot: true, nextAt: 0 });
+// the host adds bots one by one (each with its own callsign) and removes any of them with ✕
+function addBot(r, t) {
+  r.bots = r.bots || [];
+  if (r.bots.filter(b => b.team === t).length >= BOT_MAX) return;
+  const used = new Set(r.bots.map(b => b.name));
+  let name = BOT_NAMES.map(n => 'Бот ' + n).find(n => !used.has(n));
+  for (let k = 2; !name; k++) name = BOT_NAMES.map(n => 'Бот ' + n + ' ' + k).find(n => !used.has(n));
+  r.bots.push({ id: 'bot:' + crypto.randomBytes(4).toString('hex'), name, team: t, vid: null, kills: 0, deaths: 0, dmg: 0, bot: true, nextAt: 0 });
 }
+const botN = r => [0, 1].map(t => (r.bots || []).filter(b => b.team === t).length);
 const getP = (r, id) => id ? r.players.get(id) || (r.bots || []).find(b => b.id === id) : null;
 function botTick(r) {
   if (!r.bots || !r.bots.length || r.state !== 'playing') return;
@@ -132,7 +135,7 @@ function publicRoom(r) {
     code: r.code, title: r.title, hostId: r.hostId, animHost: r.animHost || null, state: r.state, mode: 'team', map: r.map || 'valley', seed: r.seed, tickets: r.tickets,
     timeLeft: r.endsAt && r.state === 'playing' ? Math.max(0, r.endsAt - Date.now()) : null,
     players: [...r.players.values(), ...(r.bots || [])].map(p => ({ id: p.id, name: p.name, team: p.team, away: !!p.away, vid: p.vid, kills: p.kills, deaths: p.deaths, dmg: Math.round(p.dmg), bot: !!p.bot })),
-    botN: r.botN || [0, 0],
+    botN: botN(r),
     vehicles: r.vehicles.map(v => ({ vid: v.vid, team: v.team, type: v.type, skin: v.skin || null, n: v.n, hp: v.hp, max: v.max, alive: v.alive, ammo: v.ammo, spent: v.spent, driver: v.driver, gunner: v.gunner || null, auto: v.auto || null, bot: v.bot || null, spawn: v.spawn, st: v.st, })),
     hangars: (r.hangars || []).map(h => ({ team: h.team, hp: h.hp, max: h.max, busy: h.busy, prog: h.prog })),
     animals: (r.animals || []).map(a => ({ id: a.id, kind: a.kind, grp: a.grp, hp: a.hp, max: a.max, alive: a.alive, st: a.st })),
@@ -217,7 +220,7 @@ function startMatch(r) {
   r.hangars = makeHangars();
   r.animals = makeAnimals(r.map);
   for (const p of r.players.values()) { p.kills = 0; p.deaths = 0; p.dmg = 0; p.vid = null; }
-  setBotCount(r, 0, (r.botN || [0, 0])[0]); setBotCount(r, 1, r.botN[1]);
+  for (const b of r.bots || []) { b.kills = 0; b.deaths = 0; b.dmg = 0; b.vid = null; b.nextAt = 0; }
   r.endsAt = Date.now() + 3000 + MATCH_TIME * 1000;
   r.startAt = Date.now() + 3000;
   broadcastRoom(r);
@@ -459,7 +462,9 @@ io.on('connection', socket => {
   });
   socket.on('setBots', d => {
     if (!room || room.hostId !== socket.id || room.state === 'playing' || !d) return;
-    const t = d.team ? 1 : 0; setBotCount(room, t, ((room.botN || [0, 0])[t]) + (d.d > 0 ? 1 : -1)); broadcastRoom(room);
+    if (d.add != null) addBot(room, d.add ? 1 : 0);
+    else if (d.del) room.bots = (room.bots || []).filter(b => b.id !== d.del);
+    broadcastRoom(room);
   });
   // animals: the host streams where they are; anyone may shoot them; the goose sniper's shot is checked here
   socket.on('anst', list => {
@@ -602,4 +607,4 @@ io.on('connection', socket => {
   });
 });
 
-server.listen(PORT, () => console.log('WAR FRONT running on http://localhost:' + PORT));
+server.listen(PORT, () => console.log('ОПГ running on http://localhost:' + PORT));

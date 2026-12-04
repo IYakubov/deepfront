@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════
-//  WAR FRONT — client
+//  ОПГ (Огонь по готовности) — client
 // ═══════════════════════════════════════════════════════
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -170,14 +170,15 @@ function renderLobby() {
   $('mTeam').classList.toggle('on', room.mode === 'team');
   $('mFfa').classList.toggle('on', room.mode === 'ffa');
   $('mTeam').disabled = $('mFfa').disabled = !isHost();
-  const chip = p => `<div class="chip ${p.id === myId ? 'me' : ''} ${p.bot ? 'bot' : ''}"><span>${esc(p.name)}${p.away ? ' <small style="opacity:.6">· нет связи</small>' : ''}</span>${p.id === room.hostId ? '<i>ХОСТ</i>' : p.bot ? '<i>БОТ</i>' : ''}</div>`;
+  const chip = p => `<div class="chip ${p.id === myId ? 'me' : ''} ${p.bot ? 'bot' : ''}"><span>${esc(p.name)}${p.away ? ' <small style="opacity:.6">· нет связи</small>' : ''}</span>${p.id === room.hostId ? '<i>ХОСТ</i>' : p.bot ? (isHost() ? `<button class="botdel" data-del="${p.id}" title="Убрать бота">✕</button>` : '<i>БОТ</i>') : ''}</div>`;
   const bn = room.botN || [0, 0];
-  const botRow = t => `<div class="botrow"><span>БОТЫ</span>${isHost() ? `<button data-bt="${t}" data-d="-1">−</button>` : ''}<b>${bn[t]}</b>${isHost() ? `<button data-bt="${t}" data-d="1">+</button>` : ''}</div>`;
+  const botAdd = t => isHost() && bn[t] < 12 ? `<button class="botadd" data-add="${t}">+ Добавить бота</button>` : '';
   if (room.mode === 'team') {
-    const col = (t, nm, c) => `<div class="team"><h4 style="color:${c}">${nm}<button data-t="${t}">${me() && me().team === t ? 'ВАША КОМАНДА' : 'ВОЙТИ'}</button></h4>${botRow(t)}${room.players.filter(p => p.team === t).map(chip).join('')}</div>`;
+    const col = (t, nm, c) => `<div class="team"><h4 style="color:${c}">${nm}<button data-t="${t}">${me() && me().team === t ? 'ВАША КОМАНДА' : 'ВОЙТИ'}</button></h4>${room.players.filter(p => p.team === t).map(chip).join('')}${botAdd(t)}</div>`;
     $('teams').innerHTML = col(0, 'АЛЬФА', 'var(--a)') + col(1, 'БРАВО', 'var(--b)');
     $('teams').querySelectorAll('button[data-t]').forEach(b => b.onclick = () => socket.emit('setTeam', +b.dataset.t));
-    $('teams').querySelectorAll('button[data-bt]').forEach(b => b.onclick = () => socket.emit('setBots', { team: +b.dataset.bt, d: +b.dataset.d }));
+    $('teams').querySelectorAll('button[data-add]').forEach(b => b.onclick = () => socket.emit('setBots', { add: +b.dataset.add }));
+    $('teams').querySelectorAll('button[data-del]').forEach(b => b.onclick = () => socket.emit('setBots', { del: b.dataset.del }));
   } else {
     $('teams').innerHTML = `<div class="team"><h4>ВСЕ ПРОТИВ ВСЕХ · ${room.players.length}/10</h4>${room.players.map(chip).join('')}</div>`;
   }
