@@ -195,34 +195,63 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 // ═══════════ AUDIO ═══════════
 const audio = (() => {
-  let ctx = null, master = null, muted = false, unlocked = false;
-  const buffers = {};
+  let ctx = null, master = null, muted = false, musicOff = false, unlocked = false;   // M / ♪ switch only the music; game sounds always stay on
+  const buffers = {}, SOUNDS = ['shoot', 'hit', 'ricochet', 'energy', 'victory', 'missile_alert', 'explosion', 'tank_shot_1', 'tank_shot_2', 'tank_shot_3', 'tank_shot_4', 'shotgun', 'engine'];
   const TRACKS = ['ship', 'frontline', 'math', 'bladerunner', 'tank_epic', 'dark_place'];
   let trackI = 0;
   const music = new Audio('audio/' + TRACKS[0] + '.mp3');
   music.volume = 0.3;
-  const nextTrack = () => { trackI = (trackI + 1) % TRACKS.length; music.src = 'audio/' + TRACKS[trackI] + '.mp3'; if (!muted && unlocked) music.play().catch(() => {}); };
+  const nextTrack = () => { trackI = (trackI + 1) % TRACKS.length; music.src = 'audio/' + TRACKS[trackI] + '.mp3'; if (!musicOff && unlocked) music.play().catch(() => {}); };
   music.addEventListener('ended', nextTrack);
   music.addEventListener('error', () => setTimeout(nextTrack, 2000));
   const sirenEl = new Audio('audio/siren.mp3'); sirenEl.loop = true; sirenEl.volume = 0.55;
   let sirenOn = false;
   let engOsc, engOsc2, engGain, engFilter, noiseBuf = null, amb = null;
+  const loading = new Set();
   async function load(name) {
+    if (loading.has(name)) return; loading.add(name);
     try {
       const r = await fetch('audio/' + name + '.mp3');
       buffers[name] = await ctx.decodeAudioData(await r.arrayBuffer());
     } catch (e) {}
+    loading.delete(name);
   }
+  // master → compressor → speakers. A single NaN reaching the compressor breaks it for good (silence until reload),
+  // so the output is checked every 2 s and the compressor replaced if that ever happens.
+  let comp = null, probe = null, probeBuf = null;
+  function buildOut() {
+    if (comp) { try { master.disconnect(comp); comp.disconnect(); } catch (e) {} }
+    comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.2;
+    master.connect(comp); comp.connect(ctx.destination);
+    probe = ctx.createAnalyser(); probe.fftSize = 256; probeBuf = new Float32Array(probe.fftSize); comp.connect(probe);
+  }
+  const ok = (...a) => a.every(Number.isFinite);
+  // keeps everything alive: the sound engine is resumed when the browser suspended it (tab switch, phone call,
+  // headphones, sleep); the music is restarted when it paused or got stuck by itself
+  let lastT = -1, stuckN = 0, reloadT = 0;
+  function watchdog() {
+    if (!unlocked) return;
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {});
+    if (probe) { probe.getFloatTimeDomainData(probeBuf); for (let i = 0; i < probeBuf.length; i += 8) if (!Number.isFinite(probeBuf[i])) { buildOut(); break; } }
+    if (ctx && ++reloadT % 5 === 0) for (const n of SOUNDS) if (!buffers[n]) load(n);   // a sound whose download failed is fetched again
+    if (musicOff || document.hidden) { stuckN = 0; return; }
+    if (music.paused || music.ended) { music.play().catch(() => {}); stuckN = 0; }
+    else if (music.currentTime === lastT) { if (++stuckN >= 4) { stuckN = 0; nextTrack(); } }   // 8 s without moving: next track
+    else stuckN = 0;
+    lastT = music.currentTime;
+  }
+  setInterval(watchdog, 2000);
+  document.addEventListener('visibilitychange', () => setTimeout(watchdog, 300));
+  for (const ev of ['pointerdown', 'keydown', 'touchend']) addEventListener(ev, () => { if (unlocked && (ctx && ctx.state !== 'running' || (!musicOff && music.paused))) watchdog(); }, { capture: true, passive: true });
   function unlock() {
     if (unlocked) return; unlocked = true;
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     master = ctx.createGain(); master.gain.value = 0.9;
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = -14; comp.knee.value = 8; comp.ratio.value = 6; comp.attack.value = 0.003; comp.release.value = 0.2;
-    master.connect(comp); comp.connect(ctx.destination);
+    buildOut();
     noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
     const nd = noiseBuf.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-    ['shoot', 'hit', 'ricochet', 'energy', 'victory', 'missile_alert', 'explosion', 'tank_shot_1', 'tank_shot_2', 'tank_shot_3', 'tank_shot_4', 'shotgun', 'engine'].forEach(load);
+    SOUNDS.forEach(load);
     // electric motor + propeller hum
     engOsc = ctx.createOscillator(); engOsc.type = 'sawtooth'; engOsc.frequency.value = 50;
     engOsc2 = ctx.createOscillator(); engOsc2.type = 'triangle'; engOsc2.frequency.value = 25;
@@ -237,10 +266,10 @@ const audio = (() => {
     const af = ctx.createBiquadFilter(); af.type = 'lowpass'; af.frequency.value = 180;
     amb = ctx.createGain(); amb.gain.value = 0;
     an.connect(af); af.connect(amb); amb.connect(master); an.start();
-    if (!muted) music.play().catch(() => {});
+    if (!musicOff) music.play().catch(() => {});
   }
   function play(name, vol = 1, pan = 0, rate = 1) {
-    if (!ctx || muted || !buffers[name] || vol <= 0.01) return;
+    if (!ctx || muted || !buffers[name] || !ok(vol, pan, rate) || vol <= 0.01 || rate <= 0) return;
     const s = ctx.createBufferSource(); s.buffer = buffers[name]; s.playbackRate.value = rate;
     const g = ctx.createGain(); g.gain.value = vol;
     let node = s;
@@ -256,6 +285,7 @@ const audio = (() => {
   }
   function at(name, pos, vol = 1, rate = 1, range = 1200) {
     if (!camera) return play(name, vol);
+    if (!pos || !ok(pos.x, pos.y, pos.z)) return;
     const { d, pan } = panOf(pos);
     const att = Math.max(0, 1 - d / range) ** 1.4;
     play(name, vol * att, pan * 0.8, rate);
@@ -265,7 +295,7 @@ const audio = (() => {
   let engSrc = null, engSG = null;
   const ENG = { tank: [32, 60, 260, 520], drone: [55, 140, 400, 1300], jeep: [55, 140, 400, 1300], plane: [70, 190, 700, 2600], b2: [34, 78, 220, 820], ship: [24, 34, 160, 300] };
   function engine(kind, load, speed) {
-    if (!ctx) return;
+    if (!ctx || !ok(load, speed)) return;
     heliQuiet(0.2);
     const t = ctx.currentTime, on = muted ? 0 : 1, e = ENG[kind] || ENG.tank;
     const sm = ENG_S[kind];
@@ -289,7 +319,7 @@ const audio = (() => {
   // spaceship drive: a jet roar (band-passed noise) with a turbine whine on top — no piston engine at all
   let jetN = null;
   function jet(k) {
-    if (!ctx || !noiseBuf) return;
+    if (!ctx || !noiseBuf || !ok(k)) return;
     const t = ctx.currentTime, on = muted ? 0 : 1;
     if (!jetN) {
       const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
@@ -311,7 +341,7 @@ const audio = (() => {
   let heliN = null;
   function heliQuiet(tc) { if (heliN) { heliN.g.gain.setTargetAtTime(0, ctx.currentTime, tc); heliN.wg.gain.setTargetAtTime(0, ctx.currentTime, tc); } }
   function heli(k, spd) {
-    if (!ctx || !noiseBuf) return;
+    if (!ctx || !noiseBuf || !ok(k, spd)) return;
     const t = ctx.currentTime, on = muted ? 0 : 1;
     if (!heliN) {
       const s = ctx.createBufferSource(); s.buffer = noiseBuf; s.loop = true;
@@ -333,11 +363,13 @@ const audio = (() => {
     heliN.wg.gain.setTargetAtTime(on * (0.002 + k * 0.007), t, 0.4);
     amb.gain.setTargetAtTime(0, t, 0.5);
   }
-  function setMusicVol(v) { music.volume = v; }
+  function setMusicVol(v) { if (ok(v)) music.volume = Math.max(0, Math.min(1, v)); }
   function toggle() {
-    muted = !muted;
-    $('mute').textContent = muted ? '✕' : '♪';
-    if (muted) { music.pause(); engineOff(); sirenEl.pause(); } else if (unlocked) music.play().catch(() => {});
+    musicOff = !musicOff;
+    $('mute').textContent = musicOff ? '✕' : '♪';
+    $('mute').title = musicOff ? 'Музыка выключена (M)' : 'Музыка (M)';
+    if (musicOff) music.pause(); else if (unlocked) music.play().catch(() => {});
+    if (typeof logMsg === 'function') logMsg(musicOff ? 'Музыка выключена · M — включить' : 'Музыка включена');
   }
   // base alarm: loops while it is wanted
   function siren(on) {
@@ -347,14 +379,14 @@ const audio = (() => {
     if (on) sirenEl.play().catch(() => { sirenOn = false; }); else { sirenEl.pause(); sirenEl.currentTime = 0; }
   }
   function tone(freq, dur = 0.06, vol = 0.06, type = 'square') {
-    if (!ctx || muted) return;
+    if (!ctx || muted || !ok(freq, dur, vol)) return;
     const o = ctx.createOscillator(); o.type = type; o.frequency.value = freq;
     const g = ctx.createGain(); g.gain.value = vol; g.gain.setTargetAtTime(0, ctx.currentTime + dur * 0.7, 0.01);
     o.connect(g); g.connect(master); o.start(); o.stop(ctx.currentTime + dur + 0.05);
   }
   // launch: filtered noise rush
   function whoosh(vol = 1) {
-    if (!ctx || muted || !noiseBuf || vol <= 0.01) return;
+    if (!ctx || muted || !noiseBuf || !ok(vol) || vol <= 0.01) return;
     const t = ctx.currentTime;
     const s = ctx.createBufferSource(); s.buffer = noiseBuf;
     const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 0.8;
@@ -366,7 +398,7 @@ const audio = (() => {
   function boom(pos, vol = 1) {
     if (!ctx || muted) return;
     const { d, pan } = panOf(pos);
-    const k = vol * Math.max(0, 1 - d / 1500) ** 1.2; if (k < 0.01) return;
+    const k = vol * Math.max(0, 1 - d / 1500) ** 1.2; if (!ok(k, pan) || k < 0.01) return;
     const t = ctx.currentTime;
     const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(90, t); o.frequency.exponentialRampToValueAtTime(28, t + 1.2);
     const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.7 * k, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.6);
@@ -398,7 +430,7 @@ const audio = (() => {
       rainNode = { s, g };
     } else if (!on && rainNode) { rainNode.s.stop(); rainNode = null; }
   }
-  const musicState = () => ({ src: music.src.split('/').pop(), paused: music.paused, t: +music.currentTime.toFixed(1), vol: music.volume, err: music.error && music.error.code, ready: music.readyState, muted, unlocked });
+  const musicState = () => ({ src: music.src.split('/').pop(), paused: music.paused, t: +music.currentTime.toFixed(1), vol: music.volume, err: music.error && music.error.code, ready: music.readyState, musicOff, ctx: ctx && ctx.state, unlocked });
   return { unlock, play, at, engine, engineOff, jet, heli, setMusicVol, toggle, tone, whoosh, boom, siren, musicState, thunder, rain };
 })();
 $('mute').onclick = () => { audio.unlock(); audio.toggle(); };
