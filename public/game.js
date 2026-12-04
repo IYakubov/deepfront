@@ -170,11 +170,14 @@ function renderLobby() {
   $('mTeam').classList.toggle('on', room.mode === 'team');
   $('mFfa').classList.toggle('on', room.mode === 'ffa');
   $('mTeam').disabled = $('mFfa').disabled = !isHost();
-  const chip = p => `<div class="chip ${p.id === myId ? 'me' : ''}"><span>${esc(p.name)}${p.away ? ' <small style="opacity:.6">· нет связи</small>' : ''}</span>${p.id === room.hostId ? '<i>ХОСТ</i>' : ''}</div>`;
+  const chip = p => `<div class="chip ${p.id === myId ? 'me' : ''} ${p.bot ? 'bot' : ''}"><span>${esc(p.name)}${p.away ? ' <small style="opacity:.6">· нет связи</small>' : ''}</span>${p.id === room.hostId ? '<i>ХОСТ</i>' : p.bot ? '<i>БОТ</i>' : ''}</div>`;
+  const bn = room.botN || [0, 0];
+  const botRow = t => `<div class="botrow"><span>БОТЫ</span>${isHost() ? `<button data-bt="${t}" data-d="-1">−</button>` : ''}<b>${bn[t]}</b>${isHost() ? `<button data-bt="${t}" data-d="1">+</button>` : ''}</div>`;
   if (room.mode === 'team') {
-    const col = (t, nm, c) => `<div class="team"><h4 style="color:${c}">${nm}<button data-t="${t}">${me() && me().team === t ? 'ВАША КОМАНДА' : 'ВОЙТИ'}</button></h4>${room.players.filter(p => p.team === t).map(chip).join('')}</div>`;
+    const col = (t, nm, c) => `<div class="team"><h4 style="color:${c}">${nm}<button data-t="${t}">${me() && me().team === t ? 'ВАША КОМАНДА' : 'ВОЙТИ'}</button></h4>${botRow(t)}${room.players.filter(p => p.team === t).map(chip).join('')}</div>`;
     $('teams').innerHTML = col(0, 'АЛЬФА', 'var(--a)') + col(1, 'БРАВО', 'var(--b)');
-    $('teams').querySelectorAll('button').forEach(b => b.onclick = () => socket.emit('setTeam', +b.dataset.t));
+    $('teams').querySelectorAll('button[data-t]').forEach(b => b.onclick = () => socket.emit('setTeam', +b.dataset.t));
+    $('teams').querySelectorAll('button[data-bt]').forEach(b => b.onclick = () => socket.emit('setBots', { team: +b.dataset.bt, d: +b.dataset.d }));
   } else {
     $('teams').innerHTML = `<div class="team"><h4>ВСЕ ПРОТИВ ВСЕХ · ${room.players.length}/10</h4>${room.players.map(chip).join('')}</div>`;
   }
@@ -183,7 +186,7 @@ function renderLobby() {
   $('maps').innerHTML = MAP_LIST.map(m => `<button data-map="${m.id}" class="${m.id === cur ? 'on' : ''}" ${isHost() ? '' : 'disabled'}><img src="maps/${m.id}.jpg?v=${ASSET_V}d" alt=""><b>${m.name}</b><span>${m.desc}</span></button>`).join('');
   $('maps').querySelectorAll('button').forEach(b => b.onclick = () => { if (isHost() && b.dataset.map !== cur) socket.emit('setMap', b.dataset.map); });
   $('startBtn').disabled = !isHost();
-  $('startBtn').textContent = isHost() ? (room.players.length < 2 ? 'Начать (тренировка)' : 'Начать бой') : 'Ожидание хоста…';
+  $('startBtn').textContent = isHost() ? (room.players.length < 2 ? 'Начать (тренировка)' : 'Начать бой') : 'Ожидание хоста…';   // bots count as players here
 }
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -4223,6 +4226,7 @@ function syncVehicles() {
     let v = vehicles.get(d.vid);
     if (!v) { v = makeVehicle(d); continue; }
     v.hp = d.hp; v.max = d.max; v.driver = d.driver; v.gunner = d.gunner || null; v.spent = !!d.spent;
+    v.bot = d.bot || null;
     if (v.auto !== (d.auto || null)) { v.auto = d.auto || null; v.ai = null; }
     if (v.type === 'icbm' && d.ammo != null) v.icbms = Math.min(v.icbms, d.ammo);
     if (!d.alive && v.alive && !v.dead) { v.alive = false; v.vis.g.visible = false; }
@@ -4461,8 +4465,9 @@ function hitVehicle(v, k, pt, scale = 1) {
   if (dmg <= 0) return;
   // machine guns barely scratch armour: only every third hit on a tank or ship takes a point
   if (k === 'mg' && (v.type === 'tank' || v.type === 'ship')) { v.mgTick = ((v.mgTick || 0) + 1) % 3; if (v.mgTick) return; }
-  socket.emit('hit', { vid: v.vid, dmg, k, pt: [+pt.x.toFixed(1), +pt.y.toFixed(1), +pt.z.toFixed(1)] });
+  socket.emit('hit', { vid: v.vid, dmg, k, pt: [+pt.x.toFixed(1), +pt.y.toFixed(1), +pt.z.toFixed(1)], from: hitFrom });
 }
+let hitFrom = null;           // a bot's machine that fired the shot now hitting (the bot gets the credit)
 // the shotgun: full damage up to 50 m, then the shot spreads out — a fifth of it at 90 m, gone at about 120 m
 const sgFalloff = d => d <= 50 ? 1 : Math.max(0.05, 1 - (d - 50) / 40 * 0.8);
 const HANGAR_DMG = k => (DMG[k] && DMG[k].tank) || 0;       // a hangar takes what a tank would
@@ -4475,6 +4480,7 @@ function impact(s, pt, kind, v) {
   if (sp.boom) { particles.explosion(pt, sp.boom); audio.boom(pt, sp.boom * 0.8); if (s.k === 'bomb' || s.k === 'b2bomb') shake = Math.max(shake, Math.max(0, 1 - pt.distanceTo(camera.position) / 300)); }
   else if (kind === 'veh') audio.at('ricochet', pt, 0.35, 1.2, 300);
   if (!s.mine) return;
+  const ov = vehicles.get(s.ownerVid); hitFrom = ov && ov.bot ? ov.vid : null;
   const myTeam = teamOfVid(s.ownerVid);
   // an enemy repair hangar: direct hits, and blasts close to it
   if (world && world.hangars && HANGAR_DMG(s.k)) for (const hg of world.hangars) {
@@ -4490,6 +4496,7 @@ function impact(s, pt, kind, v) {
     const d = o.pos.distanceTo(pt);
     if (d < sp.splash + 3) hitVehicle(o, s.k, pt, 0.55 * (1 - d / (sp.splash + 3)));
   }
+  hitFrom = null;
 }
 const _o3 = [0, 0, 0], _d3 = [0, 0, 0];
 function updateShots(dt) {
@@ -4848,7 +4855,7 @@ function blocked(x, z, r, self) {
       const dd = Math.hypot(x - o.pos.x, z - o.pos.z);
       if (o.team !== self.team && self.type !== 'soldier' && self.type !== 'gunner') {
         const now = performance.now();
-        if (dd < r + 0.9 && Math.abs(self.speed) > 2 && now - (o.crushT || 0) > 1000) { o.crushT = now; hitVehicle(o, 'crush', o.pos); }
+        if (dd < r + 0.9 && Math.abs(self.speed) > 2 && now - (o.crushT || 0) > 1000) { o.crushT = now; hitFrom = self.bot ? self.vid : null; hitVehicle(o, 'crush', o.pos); hitFrom = null; }
         continue;
       }
       if (dd < r + 0.5 && !(sp && dd > Math.hypot(cx - o.pos.x, cz - o.pos.z) + 1e-3)) return true;
@@ -5781,6 +5788,126 @@ function autoShoot(v, t, dt) {
     fireShot('mg', o, dir, { owner: v.vid });
     particles.mgflash(o, dir); if (Math.random() < 0.5) audio.at('shoot', o, 0.3, 1.9, 600);
   }
+}
+
+// ═══════════ BOTS ═══════════
+// A bot drives a tank, jeep or motorcycle like the L9 autopilot does (path finding cross country), but it goes to war:
+// out of its base, towards a spot inside the enemy base, fighting every enemy machine it sees on the way —
+// a tank stops at a good distance and duels with its gun, jeeps and motorcycles close in with the machine gun.
+// Arrived in the enemy base, it keeps moving from spot to spot and shooting. Run by one browser (v.auto), seen by all.
+const BOT_SEE = { tank: 450, jeep: 270, moto: 230 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
+const BOT_SPEED = { tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
+function botDest(v) {
+  const EB = BASES[1 - v.team];
+  for (let k = 0; k < 30; k++) {
+    const a = Math.random() * TAU, r = Math.random() * BASE_R * 0.65, x = EB.x + Math.cos(a) * r, z = EB.z + Math.sin(a) * r;
+    if (H(x, z) > -0.5 && !blocked(x, z, 4, {})) return { x, z };
+  }
+  return { x: EB.x, z: EB.z };
+}
+function botDrive(v, dt) {
+  if (!v.ai) { v.autoDest = botDest(v); v.ai = autoRoute(v); v.ai.reload = 2 + Math.random() * 2; v.ai.parkT = 0; }
+  const ai = v.ai, type = v.type, SEE = BOT_SEE[type] || 250;
+  // ── what to fight: the closest enemy machine in sight (not ships, nothing flying)
+  ai.scanT -= dt;
+  if (ai.scanT <= 0) {
+    ai.scanT = 0.5;
+    if (ai.target && (!ai.target.alive || ai.target.dead || ai.target.pos.distanceTo(v.pos) > SEE * 1.35)) ai.target = null;
+    if (!ai.target) {
+      let best = null, bd = SEE;
+      for (const o of vehicles.values()) {
+        if (o.team === v.team || !o.alive || o.dead || o.type === 'ship' || ((o.type === 'plane' || o.type === 'drone') && o.air)) continue;
+        const d = o.pos.distanceTo(v.pos); if (d > bd || !autoSees(v, o)) continue;
+        best = o; bd = d;
+      }
+      if (best) { ai.target = best; ai.losT = 0; ai.los = true; }
+    }
+  }
+  // ── where to go
+  let gx, gz, cruise = BOT_SPEED[type][0], stopAt = 0;
+  const t = ai.target;
+  if (t) { gx = t.pos.x; gz = t.pos.z; stopAt = BOT_STOP[type]; cruise = type === 'tank' ? 12 : 20; }
+  else {
+    let wp = ai.pts[ai.i];
+    while (wp && Math.hypot(wp.x - v.pos.x, wp.z - v.pos.z) < (ai.i === ai.pts.length - 1 ? 8 : 28)) { ai.i++; ai.stuckN = 0; wp = ai.pts[ai.i]; }
+    if (!wp) {
+      // arrived: wait a little, then on to another spot in the enemy base
+      ai.mode = 'park'; ai.parkT += dt;
+      if (ai.parkT > 12 + Math.random() * 10) { v.autoDest = botDest(v); const keep = { reload: ai.reload }; v.ai = Object.assign(autoRoute(v), keep, { parkT: 0 }); return; }
+    } else { ai.mode = 'go'; gx = wp.x; gz = wp.z; if (ai.i === ai.pts.length - 1) cruise = Math.min(cruise, 14); }
+  }
+  // ── steering, around obstacles and water; backing out when stuck
+  let thr = 0, steer = 0;
+  if (gx !== undefined) {
+    const dist = Math.hypot(gx - v.pos.x, gz - v.pos.z);
+    let want = Math.atan2(gx - v.pos.x, gz - v.pos.z);
+    const probe = (a, d) => autoFree(v.pos.x + Math.sin(a) * d, v.pos.z + Math.cos(a) * d, v);
+    if (!probe(want, 9) || !probe(want, 18)) for (const da of [0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.6, -1.6]) if (probe(want + da, 9) && probe(want + da, 16)) { want += da; break; }
+    const err = wrap(want - v.h);
+    steer = Math.max(-1, Math.min(1, err * 2.2));
+    const sharp = Math.abs(err) > 0.8 ? 9 : Math.abs(err) > 0.4 ? 18 : cruise;
+    const tgt = Math.min(cruise, sharp, stopAt ? Math.max(0, (dist - stopAt) * 0.5) : Math.max(4, dist * 0.6));
+    thr = v.speed < tgt - 0.5 ? 1 : v.speed > tgt + 1.5 ? -1 : 0;
+    if (stopAt && dist < stopAt * 0.5) { thr = -1; steer = -steer; }                 // too close: back off
+    ai.checkT += dt;
+    if (ai.checkT > 1.5) {
+      if (ai.revT <= 0 && thr > 0 && ai.lastPos.distanceTo(v.pos) < 1.5) {
+        ai.revT = 1.8; ai.revS = -Math.sign(steer || 1); ai.stuckN = (ai.stuckN || 0) + 1;
+        if (!t && ai.stuckN >= 4 && ai.i < ai.pts.length - 1) { ai.i++; ai.stuckN = 0; }
+      }
+      ai.lastPos.copy(v.pos); ai.checkT = 0;
+    }
+    if (ai.revT > 0) { ai.revT -= dt; thr = -1; steer = ai.revS; }
+  } else thr = v.speed > 0.5 ? -1 : 0;
+  botPhysics(v, dt, thr, steer);
+  // ── weapons
+  if (t) { if (type === 'tank') botTankGun(v, t, dt); else autoShoot(v, t, dt); }
+  else { v.f1 = 0; v.aimYaw = wrap(v.aimYaw + Math.max(-1.5 * dt, Math.min(1.5 * dt, wrap(v.h - v.aimYaw)))); v.aimPitch *= 0.9; }
+  updateVis(v, dt);
+  ai.sendT -= dt;
+  if (ai.sendT <= 0) { ai.sendT = ai.mode === 'park' && !t ? 0.4 : 0.08; socket.emit('ast', v.vid, stateOf(v)); }
+}
+function botPhysics(v, dt, thr, steer) {
+  const [maxF, maxR, acc, rad] = BOT_SPEED[v.type] || BOT_SPEED.jeep;
+  const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
+  v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));
+  let turn;
+  if (v.type === 'tank') { turn = steer * (1.1 - Math.min(0.5, Math.abs(v.speed) / 40)); v.f2 = steer; }    // tracks: it turns on the spot
+  else {
+    const L = 3.0, maxD = 0.6 / (1 + Math.abs(v.speed) / 45);
+    v.steerA = (v.steerA || 0) + (steer * maxD - (v.steerA || 0)) * Math.min(1, dt * 9);
+    const cap = 24 / Math.max(6, Math.abs(v.speed));
+    turn = Math.max(-cap, Math.min(cap, v.speed / L * Math.tan(v.steerA))); v.f2 = +v.steerA.toFixed(2);
+  }
+  const nh = wrap(v.h + turn * dt);
+  const nx = v.pos.x + Math.sin(nh) * v.speed * dt, nz = v.pos.z + Math.cos(nh) * v.speed * dt;
+  if (H(nx, nz) < -1.4) { v.speed = 0; v.h = nh; }
+  else if (blocked(nx, nz, rad, v)) { v.speed *= -0.2; v.h = nh; unstick(v, rad, dt); }
+  else { v.pos.x = nx; v.pos.z = nz; v.h = nh; }
+  slopePhysics(v, dt, rad);
+  const gf = groundFollow(v, v.pos.x, v.pos.z, v.type === 'tank' ? 2.6 : 1.45, v.type === 'tank' ? 1.6 : 1.1);
+  v.p += (gf.p - v.p) * Math.min(1, dt * 8); v.r += (gf.r - v.r) * Math.min(1, dt * 8);
+  v.pos.y = restY(gf, v.p, v.r);
+  v.tpos.copy(v.pos); v.th = v.h;
+}
+// the tank's gun: turn the turret onto the target (leading a moving one), settle, fire; a shell every ~4–5 s
+function botTankGun(v, t, dt) {
+  const ai = v.ai;
+  v.vis.g.updateMatrixWorld(true);
+  const o = v.vis.tip.getWorldPosition(_v3);
+  const dist = o.distanceTo(t.pos), lead = dist / SPEC.shell.speed;
+  const ax = t.pos.x + Math.sin(t.h) * (t.speed || 0) * lead, az = t.pos.z + Math.cos(t.h) * (t.speed || 0) * lead;
+  const want = Math.atan2(ax - o.x, az - o.z), wantP = Math.atan2(t.pos.y + 1.2 - o.y, Math.hypot(ax - o.x, az - o.z));
+  v.aimYaw = wrap(v.aimYaw + Math.max(-0.9 * dt, Math.min(0.9 * dt, wrap(want - v.aimYaw))));           // a turret turns slowly
+  v.aimPitch += (Math.max(-0.15, Math.min(0.35, wantP)) - v.aimPitch) * Math.min(1, dt * 4);
+  ai.reload -= dt; ai.losT += dt;
+  if (ai.losT > 0.5) { ai.losT = 0; ai.los = autoSees(v, t); if (!ai.los) ai.blindT = (ai.blindT || 0) + 0.5; else ai.blindT = 0; if (ai.blindT > 5) { ai.target = null; return; } }
+  if (ai.reload > 0 || !ai.los || Math.abs(wrap(want - v.aimYaw)) > 0.025 || Math.abs(v.speed) > 4) return;
+  ai.reload = 4 + Math.random() * 1.5;
+  const miss = Math.min(0.03, dist / 12000);                                                             // farther = less accurate
+  const dir = fwd(v.aimYaw + (Math.random() - .5) * miss, v.aimPitch + (Math.random() - .5) * miss, new THREE.Vector3());
+  fireShot('shell', o.clone(), dir, { owner: v.vid });
+  particles.muzzle(o, dir); audio.at(gunSound(), o, 1.0, 1, 1400);
 }
 
 // ── P: a big map with a locator — click where the L9 should drive itself
@@ -7173,7 +7300,7 @@ function frame(now) {
   waterUniforms.uTime.value = now / 1000;
   updateBaseAlarm(now);
   if (inGame && world) {
-    for (const v of vehicles.values()) { if (isAuto(v)) { if (!v.order) autoDrive(v, dt); } else if (v.vid !== myVid || mySeat === 1) updateRemote(v, dt, now); }
+    for (const v of vehicles.values()) { if (isAuto(v)) { if (v.bot) botDrive(v, dt); else if (!v.order) autoDrive(v, dt); } else if (v.vid !== myVid || mySeat === 1) updateRemote(v, dt, now); }
     updateOrders(dt);
     if (mode === 'drive') { const v = myVehicle(); if (v && v.alive) updateAim(v); }
     updateMe(dt, now);

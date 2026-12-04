@@ -98,12 +98,42 @@ function makeVehicles(map) {
   }
   return vs;
 }
+// ── bots: computer players. The host picks how many per team in the lobby; in battle each one takes a ground machine
+// of its team (tank first, then jeep, then motorcycle), and when it is destroyed takes the next free one a few seconds later.
+// Their machines are driven by the browser of a player who has the game open (the same one that moves the animals).
+const BOT_NAMES = ['Беркут', 'Сокол', 'Гром', 'Кобра', 'Тайфун', 'Вихрь', 'Ястреб', 'Медведь', 'Волк', 'Рысь', 'Кречет', 'Буран', 'Шквал', 'Сапсан', 'Барс', 'Кондор', 'Гюрза', 'Таран', 'Ураган', 'Варяг'];
+const BOT_MAX = 12, BOT_TYPES = ['tank', 'jeep', 'moto'];
+function setBotCount(r, t, n) {
+  r.botN = r.botN || [0, 0];
+  r.botN[t] = Math.max(0, Math.min(BOT_MAX, n | 0));
+  r.bots = [];
+  let k = 0;
+  for (const tm of [0, 1]) for (let i = 0; i < r.botN[tm]; i++) r.bots.push({ id: `bot:${tm}:${i}`, name: 'Бот ' + BOT_NAMES[k++ % BOT_NAMES.length], team: tm, vid: null, kills: 0, deaths: 0, dmg: 0, bot: true, nextAt: 0 });
+}
+const getP = (r, id) => id ? r.players.get(id) || (r.bots || []).find(b => b.id === id) : null;
+function botTick(r) {
+  if (!r.bots || !r.bots.length || r.state !== 'playing') return;
+  const host = pickAnimHost(r), now = Date.now();
+  let changed = false;
+  for (const b of r.bots) {
+    let v = b.vid && r.vehicles.find(x => x.vid === b.vid);
+    if (v && (!v.alive || v.driver !== b.id)) { v = null; b.vid = null; }
+    if (v) { if (v.auto !== host) { v.auto = host; changed = true; } continue; }
+    if (!host || now < Math.max(b.nextAt, r.startAt)) continue;
+    const free = x => x.team === b.team && x.alive && !x.driver && !x.gunner && !x.auto && BOT_TYPES.includes(x.type) && x.skin !== 'harley';
+    const pick = BOT_TYPES.map(t => r.vehicles.find(x => x.type === t && free(x))).find(Boolean);
+    if (!pick) continue;
+    pick.driver = b.id; pick.bot = b.id; pick.auto = host; b.vid = pick.vid; changed = true;
+  }
+  if (changed) broadcastRoom(r);
+}
 function publicRoom(r) {
   return {
     code: r.code, title: r.title, hostId: r.hostId, animHost: r.animHost || null, state: r.state, mode: 'team', map: r.map || 'valley', seed: r.seed, tickets: r.tickets,
     timeLeft: r.endsAt && r.state === 'playing' ? Math.max(0, r.endsAt - Date.now()) : null,
-    players: [...r.players.values()].map(p => ({ id: p.id, name: p.name, team: p.team, away: !!p.away, vid: p.vid, kills: p.kills, deaths: p.deaths, dmg: Math.round(p.dmg) })),
-    vehicles: r.vehicles.map(v => ({ vid: v.vid, team: v.team, type: v.type, skin: v.skin || null, n: v.n, hp: v.hp, max: v.max, alive: v.alive, ammo: v.ammo, spent: v.spent, driver: v.driver, gunner: v.gunner || null, auto: v.auto || null, spawn: v.spawn, st: v.st, })),
+    players: [...r.players.values(), ...(r.bots || [])].map(p => ({ id: p.id, name: p.name, team: p.team, away: !!p.away, vid: p.vid, kills: p.kills, deaths: p.deaths, dmg: Math.round(p.dmg), bot: !!p.bot })),
+    botN: r.botN || [0, 0],
+    vehicles: r.vehicles.map(v => ({ vid: v.vid, team: v.team, type: v.type, skin: v.skin || null, n: v.n, hp: v.hp, max: v.max, alive: v.alive, ammo: v.ammo, spent: v.spent, driver: v.driver, gunner: v.gunner || null, auto: v.auto || null, bot: v.bot || null, spawn: v.spawn, st: v.st, })),
     hangars: (r.hangars || []).map(h => ({ team: h.team, hp: h.hp, max: h.max, busy: h.busy, prog: h.prog })),
     animals: (r.animals || []).map(a => ({ id: a.id, kind: a.kind, grp: a.grp, hp: a.hp, max: a.max, alive: a.alive, st: a.st })),
   };
@@ -187,6 +217,7 @@ function startMatch(r) {
   r.hangars = makeHangars();
   r.animals = makeAnimals(r.map);
   for (const p of r.players.values()) { p.kills = 0; p.deaths = 0; p.dmg = 0; p.vid = null; }
+  setBotCount(r, 0, (r.botN || [0, 0])[0]); setBotCount(r, 1, r.botN[1]);
   r.endsAt = Date.now() + 3000 + MATCH_TIME * 1000;
   r.startAt = Date.now() + 3000;
   broadcastRoom(r);
@@ -198,6 +229,7 @@ function tick(r) {
   const now = Date.now();
   if (now >= r.endsAt) endMatch(r);
   hangarTick(r);
+  botTick(r);
 }
 function endMatch(r) {
   if (r.state !== 'playing') return;
@@ -211,16 +243,16 @@ function destroyVehicle(r, v, by, how) {
   if (!v.alive) return;
   v.alive = false; v.hp = 0;
   countMachines(r);
-  const driver = v.driver && r.players.get(v.driver);
-  if (driver) { driver.deaths++; driver.vid = null; }
+  const driver = getP(r, v.driver);
+  if (driver) { driver.deaths++; driver.vid = null; if (driver.bot) driver.nextAt = Date.now() + 4000; }
   const gunner = v.gunner && r.players.get(v.gunner);
   if (gunner) { gunner.deaths++; gunner.vid = null; }
   // credit: the shooter, or whoever hit it last in the past 15 s
-  let killer = by && r.players.get(by);
-  if ((!killer || killer.team === v.team) && v.lastHitBy && Date.now() - v.lastHitAt < 15000) killer = r.players.get(v.lastHitBy);
+  let killer = getP(r, by);
+  if ((!killer || killer.team === v.team) && v.lastHitBy && Date.now() - v.lastHitAt < 15000) killer = getP(r, v.lastHitBy);
   if (killer && killer.team !== v.team) killer.kills++;
   io.to(r.code).emit('vdead', { vid: v.vid, by: killer ? killer.id : null, driver: v.driver, gunner: v.gunner || null, how: how || '' });
-  v.driver = null; v.gunner = null; v.auto = null;
+  v.driver = null; v.gunner = null; v.auto = null; v.bot = null;
   broadcastRoom(r);
   if (r.tickets[v.team] <= 0) setTimeout(() => endMatch(r), 1500);
 }
@@ -228,7 +260,7 @@ function damage(r, v, dmg, by, pt, kind) {
   if (!v.alive || r.state !== 'playing') return;
   const real = Math.min(dmg, v.hp);
   v.hp -= real;
-  const sh = by && r.players.get(by);
+  const sh = getP(r, by);
   if (sh && sh.team !== v.team) { sh.dmg += real; v.lastHitBy = sh.id; v.lastHitAt = Date.now(); }
   io.to(r.code).emit('dmg', { vid: v.vid, by, dmg: real, hp: v.hp, pt, kind });
   // hit while in the repair hangar: no repair for a minute, counted from the last hit
@@ -332,6 +364,7 @@ io.on('connection', socket => {
     if (!p || !room || room.state !== 'playing') return cb && cb({ ok: false });
     const v = room.vehicles.find(x => x.vid === vid);
     if (!v || !v.alive || v.team !== p.team) return cb && cb({ ok: false, err: 'Недоступно' });
+    if (v.bot) return cb && cb({ ok: false, err: 'Этой машиной управляет бот' });
     let seat = 0;
     if (v.driver && v.driver !== p.id) {
       // a motorcycle has a second seat: the machine-gunner in the sidecar
@@ -413,8 +446,9 @@ io.on('connection', socket => {
   // shooter reports a hit; server owns hp
   socket.on('hit', h => {
     if (!room || room.state !== 'playing' || !h) return;
-    const p = me(), v = room.vehicles.find(x => x.vid === h.vid);
+    let p = me(); const v = room.vehicles.find(x => x.vid === h.vid);
     if (!p || !v || Date.now() < room.startAt) return;                  // friendly fire counts (no credit for it)
+    if (h.from) { const fv = room.vehicles.find(x => x.vid === h.from); if (fv && fv.bot && fv.auto === socket.id) p = getP(room, fv.bot) || p; }
     const now = Date.now();
     p.hits = (p.hits || []).filter(t => now - t < 1000);
     if (p.hits.length >= 18) return;
@@ -422,6 +456,10 @@ io.on('connection', socket => {
     const dmg = Math.max(1, Math.min(h.k === 'icbm' ? 300 : 95, Math.round(Number(h.dmg) || 0)));
     const pt = Array.isArray(h.pt) ? h.pt.slice(0, 3).map(Number) : null;
     damage(room, v, dmg, p.id, pt, String(h.k || '').slice(0, 8));
+  });
+  socket.on('setBots', d => {
+    if (!room || room.hostId !== socket.id || room.state === 'playing' || !d) return;
+    const t = d.team ? 1 : 0; setBotCount(room, t, ((room.botN || [0, 0])[t]) + (d.d > 0 ? 1 : -1)); broadcastRoom(room);
   });
   // animals: the host streams where they are; anyone may shoot them; the goose sniper's shot is checked here
   socket.on('anst', list => {
