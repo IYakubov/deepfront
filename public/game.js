@@ -2473,6 +2473,36 @@ function dressVis(type, vis, color) {
   vis.model = true;
   vis.g._sig = NaN;                       // new parts: place them on the next frame
 }
+// a jet afterburner: layer 0 the long outer plume, 1 the bright core with shock diamonds, 2 the glowing nozzle disc.
+// Colour runs white-hot at the nozzle → orange → pink-violet and fades out; the edges are soft, and it flickers.
+function afterburnerMat(U, layer) {
+  const plume = layer === 1 ? `
+        vec3 c = mix(vec3(1.0, 0.97, 0.9), vec3(1.0, 0.62, 0.22), smoothstep(0.1, 0.7, t));
+        float dia = 0.6 + 0.4 * smoothstep(0.3, 1.0, sin(t * 3.14159 * 6.0 - 1.2)) * min(p, 1.0);   // shock diamonds
+        float a = (1.0 - smoothstep(0.35, 1.0, t)) * edge * dia;` : `
+        vec3 c = mix(vec3(1.0, 0.7, 0.3), vec3(1.0, 0.35, 0.15), smoothstep(0.0, 0.4, t));
+        c = mix(c, vec3(0.85, 0.25, 0.55), smoothstep(0.35, 0.85, t));
+        float a = (1.0 - smoothstep(0.15, 1.0, t)) * edge * 0.75;`;
+  const body = layer === 2 ? `
+        float r = length(vUv - 0.5) * 2.0;
+        vec3 c = mix(vec3(1.0, 0.95, 0.85), vec3(1.0, 0.45, 0.1), smoothstep(0.2, 1.0, r));
+        gl_FragColor = vec4(c * (0.6 + p * 0.9), (1.0 - smoothstep(0.75, 1.0, r)) * (0.35 + p * 0.65));` : `
+        float t = vUv.y;                                                   // 0 at the nozzle, 1 at the tip
+        float edge = pow(vFace, ${layer ? '1.2' : '2.0'});                 // soft silhouette
+        float fl = 0.85 + 0.15 * sin(t * 23.0 - time * 47.0) * sin(time * 31.0 + t * 7.0);   // flicker
+        ${plume}
+        gl_FragColor = vec4(c * fl * (${layer ? '0.4 + p * 0.45' : '0.35 + p * 0.5'}), a * fl * (0.25 + p * 0.6));`;
+  return new THREE.ShaderMaterial({
+    uniforms: U, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+    vertexShader: `varying vec2 vUv; varying float vFace;
+      void main() { vUv = uv; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vec3 n = normalize(normalMatrix * normal); vFace = abs(dot(n, normalize(-mv.xyz)));
+        gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform float power, time; varying vec2 vUv; varying float vFace;
+      void main() { float p = clamp(power, 0.0, 1.3);${body}
+      }`,
+  });
+}
 const DRESS = {
   tank(v, col) {
     const g = v.g; hideProc(g);
@@ -2524,14 +2554,19 @@ const DRESS = {
     const gear = new THREE.Group(); g.add(gear); for (const p of gearParts) gear.attach(p);
     v.gear = gear;
     // twin afterburners at the two nozzles
-    // the nozzle rings (measured on the model): centres x ±0.86, y 0.25, inner radius ~0.4, exit at z -8.3
+    // the nozzle rings (measured on the model): centres x -0.855 and +0.45, y 0.25, inner radius ~0.4, exit at z -8.3
     const nz = -8.15, ny = 0.25;
     // (the second flame is a child of the first, so stretching the first along its axis stretches both;
-    //  the cone's base is its origin, so the flame grows out of the nozzle instead of floating behind it)
-    for (const [key, len, r] of [['flame', 4, 0.36], ['core', 2.4, 0.2]]) {
-      const m = v[key]; m.geometry = new THREE.ConeGeometry(r, len, 14, 1, true).translate(0, len / 2, 0); m.position.set(-0.86, ny, nz); m.visible = true;
-      const twin = new THREE.Mesh(m.geometry, m.material); twin.position.set(1.72, 0, 0); m.add(twin);
+    //  the plume's base is its origin, so the flame grows out of the nozzle instead of floating behind it)
+    v.flameU = { power: { value: 0 }, time: { value: 0 } };
+    for (const [key, len, r, layer] of [['flame', 5, 0.4, 0], ['core', 2.6, 0.28, 1]]) {
+      const m = v[key]; m.geometry = new THREE.CylinderGeometry(r * 0.25, r, len, 20, 12, true).translate(0, len / 2, 0); m.position.set(-0.86, ny, nz); m.visible = true;
+      m.material = afterburnerMat(v.flameU, layer); m.renderOrder = 5 + layer;
+      const twin = new THREE.Mesh(m.geometry, m.material); twin.position.set(1.305, 0, 0); twin.renderOrder = m.renderOrder; m.add(twin);
     }
+    // the white-hot inside of each nozzle
+    const glowM = afterburnerMat(v.flameU, 2), glowG = new THREE.CircleGeometry(0.4, 24).rotateX(Math.PI / 2);
+    for (const x of [0, 1.305]) { const d = new THREE.Mesh(glowG, glowM); d.position.set(x, -0.02, 0); d.renderOrder = 4; v.flame.add(d); }
     // weapons on the model are always shown; the procedural ones stay hidden
     v.bombs.forEach(b => b.traverse(o => { if (o.isMesh) o.visible = false; }));
     v.missiles.forEach(b => b.traverse(o => { if (o.isMesh) o.visible = false; }));
@@ -4232,6 +4267,7 @@ function updateVis(v, dt) {
     if (v.vis.canopy) v.vis.canopy.rotation.x = v.air || Math.abs(v.speed) > 6 ? 0.42 : 0;
     const k = v.air ? 0.4 + v.f2 * 0.8 : v.f2 * 0.5;
     v.vis.flame.scale.set(1, 0.3 + k, 1); v.vis.core.scale.set(1, 0.3 + k, 1);
+    if (v.vis.flameU) { v.vis.flameU.power.value = k; v.vis.flameU.time.value = performance.now() / 1000; }
     v.vis.flame.visible = v.vis.core.visible = !v.vis.noFlame && v.alive && !v.dead && (v.f2 > 0.05 || v.air);
   } else if (v.type === 'ship') {
     for (let i = 0; i < 3; i++) {
