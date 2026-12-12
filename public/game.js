@@ -2473,6 +2473,22 @@ function dressVis(type, vis, color) {
   vis.model = true;
   vis.g._sig = NaN;                       // new parts: place them on the next frame
 }
+// control surfaces follow what the plane is doing (its turn rates), so they move for every jet: yours, other players', bots'.
+// Ailerons deflect opposite ways to roll, the tailplanes pitch, the rudders yaw; flaps are down for take-off and landing.
+function animSurfaces(v, dt) {
+  const S = v.vis.surf, st = S._st || (S._st = { p: v.p, r: v.r, h: v.h, pr: 0, rr: 0, yr: 0 }), d = Math.max(1e-3, Math.min(0.1, dt || 0.016));
+  const k = 1 - Math.exp(-d * 6), w = a => Math.atan2(Math.sin(a), Math.cos(a));
+  st.pr += ((w(v.p - st.p) / d) - st.pr) * k; st.rr += ((w(v.r - st.r) / d) - st.rr) * k; st.yr += ((w(v.h - st.h) / d) - st.yr) * k;
+  st.p = v.p; st.r = v.r; st.h = v.h;
+  const cl = (x, m) => Math.max(-m, Math.min(m, x)), on = v.alive && !v.dead;
+  const spd = Math.abs(v.speed || 0), slow = v.air ? cl((95 - spd) / 35, 1) : spd > 2 ? 1 : 0.15;
+  // (a positive angle lifts a trailing edge, or swings a rudder's to the plane's right; the model's x<0 wing is the right one)
+  const pitch = on ? cl(st.pr * 0.9, 0.35) : 0, roll = on ? cl(st.rr * 0.7, 0.4) : 0, yaw = on ? cl(st.yr * 1.2, 0.3) : 0;
+  const flap = on ? Math.max(0, slow) * 0.5 : 0;
+  const target = { aL: roll - flap * 0.25, aR: -roll - flap * 0.25, fL: -flap, fR: -flap, sL: pitch + roll * 0.3, sR: pitch - roll * 0.3, rL: -yaw, rR: -yaw };
+  const kk = 1 - Math.exp(-d * 9);
+  for (const key in target) { const s = S[key]; if (!s) continue; s.a += (target[key] - s.a) * kk; s.pv.quaternion.setFromAxisAngle(s.axis, s.a); }
+}
 // a jet afterburner: layer 0 the long outer plume, 1 the bright core with shock diamonds, 2 the glowing nozzle disc.
 // Colour runs white-hot at the nozzle → orange → pink-violet and fades out; the edges are soft, and it flickers.
 function afterburnerMat(U, layer) {
@@ -2553,6 +2569,31 @@ const DRESS = {
     for (const m of body) { const parts = splitMesh(m, p => p.y < -0.65 ? 'gear' : 'body'); if (parts.gear) gearParts.push(parts.gear); }
     const gear = new THREE.Group(); g.add(gear); for (const p of gearParts) gear.attach(p);
     v.gear = gear;
+    // control surfaces, cut out of the body mesh (measured on the model, which sits a little skewed: the right side is
+    // ~0.17 m further back): ailerons and flaps on the wings, the all-moving tailplanes, the rudders on the fins
+    const zhL = y => -7.56 - (y - 0.8) * 0.25, zhR = y => -7.63 - (y - 0.8) * 0.264;
+    const surfKey = (c, t) => {
+      const zmax = Math.max(t[0].z, t[1].z, t[2].z);
+      if (c.y > 0.25 && c.y < 0.8 && c.z > -6.1) {
+        if (c.x > -6.2 && c.x < -3.99 && zmax <= -4.40) return 'aL';
+        if (c.x >= -3.99 && c.x < -2.1 && zmax <= -4.39 && c.z > -5.45) return 'fL';
+        if (c.x > 1.85 && c.x < 3.77 && zmax <= -4.53 && c.z > -5.6) return 'fR';
+        if (c.x >= 3.77 && c.x < 5.95 && zmax <= -4.60) return 'aR';
+      }
+      if (c.y > 0 && c.y < 0.65 && c.z < -5.5) { if (c.x > -4.5 && c.x < -2.05) return 'sL'; if (c.x > 1.65 && c.x < 4.1) return 'sR'; }
+      if (c.y > 0.75 && c.y < 2.3) {
+        if (c.x > -2.12 && c.x < -1.7 && t.every(p => p.z <= zhL(p.y) + 0.04)) return 'rL';
+        if (c.x > 1.3 && c.x < 1.75 && t.every(p => p.z <= zhR(p.y) + 0.04)) return 'rR';
+      }
+      return 'body';
+    };
+    const sParts = {}, body2 = []; holder.traverse(o => { if (o.isMesh && !/^K_/.test(o.name)) body2.push(o); });
+    for (const m of body2) { const parts = splitMesh(m, surfKey); for (const k in parts) if (k !== 'body') (sParts[k] = sParts[k] || []).push(parts[k]); }
+    const rAx = new THREE.Vector3(0, 1.4, -0.35).normalize();
+    const SURF = { aL: [-5.1, 0.5, -4.44, 'x'], fL: [-3.05, 0.45, -4.42, 'x'], fR: [2.8, 0.45, -4.57, 'x'], aR: [4.85, 0.5, -4.63, 'x'],
+      sL: [-3.0, 0.3, -7.15, 'x'], sR: [2.6, 0.3, -7.32, 'x'], rL: [-1.9, 1.5, zhL(1.5), 'r'], rR: [1.52, 1.5, zhR(1.5), 'r'] };
+    v.surf = {};
+    for (const [k, [x, y, z, ax]] of Object.entries(SURF)) if (sParts[k]) v.surf[k] = { pv: pivotAt(g, new THREE.Vector3(x, y, z), ...sParts[k]), axis: ax === 'x' ? new THREE.Vector3(1, 0, 0) : rAx, a: 0 };
     // twin afterburners at the two nozzles
     // the nozzle rings (measured on the model): centres x -0.855 and +0.45, y 0.25, inner radius ~0.4, exit at z -8.3
     const nz = -8.15, ny = 0.25;
@@ -2572,7 +2613,9 @@ const DRESS = {
     v.missiles.forEach(b => b.traverse(o => { if (o.isMesh) o.visible = false; }));
     for (const [i, gun] of v.guns.entries()) gun.position.set(i ? -0.9 : 0.9, -0.1, 6.2);
     mergeStatic(holder); mergeStatic(gear);
-    addLod(v, g, [holder, v.canopy].filter(Boolean), lo, col, 0.3);
+    const surfPv = Object.values(v.surf).map(s => s.pv);
+    surfPv.forEach(p => mergeStatic(p));
+    addLod(v, g, [holder, v.canopy, ...surfPv].filter(Boolean), lo, col, 0.3, surfPv);
   },
   ship(v, col) {
     const g = v.g; hideProc(g);
@@ -4268,6 +4311,7 @@ function updateVis(v, dt) {
     const k = v.air ? 0.4 + v.f2 * 0.8 : v.f2 * 0.5;
     v.vis.flame.scale.set(1, 0.3 + k, 1); v.vis.core.scale.set(1, 0.3 + k, 1);
     if (v.vis.flameU) { v.vis.flameU.power.value = k; v.vis.flameU.time.value = performance.now() / 1000; }
+    if (v.vis.surf) animSurfaces(v, dt);
     v.vis.flame.visible = v.vis.core.visible = !v.vis.noFlame && v.alive && !v.dead && (v.f2 > 0.05 || v.air);
   } else if (v.type === 'ship') {
     for (let i = 0; i < 3; i++) {
