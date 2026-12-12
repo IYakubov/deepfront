@@ -2485,7 +2485,16 @@ function animSurfaces(v, dt) {
   // (a positive angle lifts a trailing edge, or swings a rudder's to the plane's right; the model's x<0 wing is the right one)
   const pitch = on ? cl(st.pr * 0.9, 0.35) : 0, roll = on ? cl(st.rr * 0.7, 0.4) : 0, yaw = on ? cl(st.yr * 1.2, 0.3) : 0;
   const flap = on ? Math.max(0, slow) * 0.5 : 0;
-  const target = { aL: roll - flap * 0.25, aR: -roll - flap * 0.25, fL: -flap, fR: -flap, sL: pitch + roll * 0.3, sR: pitch - roll * 0.3, rL: -yaw, rR: -yaw };
+  let target = { aL: roll - flap * 0.25, aR: -roll - flap * 0.25, fL: -flap, fR: -flap, sL: pitch + roll * 0.3, sR: pitch - roll * 0.3, rL: -yaw, rR: -yaw };
+  if (v.vis.surfKind === 'b2') {
+    // elevons: pitch together, roll against each other (the axis points to +x on both wings, so a positive angle lifts
+    // the trailing edge); the split drag rudder on the side the plane turns to opens up and down, and both open a
+    // little as air brakes when the bomber rolls on the ground
+    const brake = on && !v.air && spd > 3 ? 0.35 : 0, oL = Math.max(0, yaw) * 1.4 + brake, oR = Math.max(0, -yaw) * 1.4 + brake;
+    const eL = pitch * 0.8 - roll, eR = pitch * 0.8 + roll;
+    target = { mL: eL, iL: eL * 0.9, nL: eL * 0.7, mR: eR, iR: eR * 0.9, nR: eR * 0.7,
+      oLt: eL + oL, oLb: eL - oL, oRt: eR + oR, oRb: eR - oR };
+  }
   const kk = 1 - Math.exp(-d * 9);
   for (const key in target) { const s = S[key]; if (!s) continue; s.a += (target[key] - s.a) * kk; s.pv.quaternion.setFromAxisAngle(s.axis, s.a); }
 }
@@ -2974,13 +2983,44 @@ DRESS.b2 = function (v, col) {
   for (const m of body) { const parts = splitMesh(m, p => p.y < -0.8 ? 'gear' : 'body'); if (parts.gear) gearParts.push(parts.gear); }
   const gear = new THREE.Group(); g.add(gear); for (const p of gearParts) gear.attach(p);
   v.gear = gear;
+  // control surfaces: the B-2 has no tail. Four elevons on each wing's zigzag trailing edge (one model part, material_0)
+  // pitch and roll it; the outermost one is the split drag rudder, which opens up and down like a beak to turn.
+  const sm = []; holder.traverse(o => { if (o.isMesh && o.material && o.material.name === 'material_0') sm.push(o); });
+  const bParts = {}, _n = new THREE.Vector3(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
+  for (const m of sm) {
+    const parts = splitMesh(m, (c, t) => {
+      const ax = Math.abs(c.x), sd = c.x < 0 ? 'R' : 'L';        // the model's x<0 wing is the right one
+      if (c.z > -2.0 || ax < 1.9) return 'body';
+      if (ax > 9.5) { _n.crossVectors(_e1.subVectors(t[1], t[0]), _e2.subVectors(t[2], t[0])); return 'o' + sd + (_n.y < -1e-6 ? 'b' : 't'); }
+      return (ax > 6.5 ? 'm' : ax > 4.0 ? 'i' : 'n') + sd;
+    });
+    for (const k in parts) if (k !== 'body') (bParts[k] = bParts[k] || []).push(parts[k]);
+  }
+  // each hinge runs along the part's front edge: from the foremost point at its inner end to the one at its outer end
+  const hingeOf = list => {
+    const pts = []; for (const m of list) { m.updateMatrixWorld(true); const pa = m.geometry.attributes.position; for (let i = 0; i < pa.count; i++) pts.push(new THREE.Vector3().fromBufferAttribute(pa, i).applyMatrix4(m.matrixWorld)); }
+    const ax = p => Math.abs(p.x), lo = Math.min(...pts.map(ax)), hi = Math.max(...pts.map(ax)), yc = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+    const front = end => pts.filter(p => Math.abs(ax(p) - end) < 0.35).reduce((a, p) => p.z > a.z ? p : a);
+    const a = front(lo).clone().setY(yc), b = front(hi).clone().setY(yc);
+    if (a.x > b.x) [a.x, b.x, a.z, b.z] = [b.x, a.x, b.z, a.z];          // the axis points to +x on both wings
+    return { at: a.clone().add(b).multiplyScalar(0.5), axis: b.sub(a).normalize() };
+  };
+  v.surf = {};
+  for (const sd of ['L', 'R']) {
+    for (const p of ['m', 'i', 'n']) if (bParts[p + sd]) { const h = hingeOf(bParts[p + sd]); v.surf[p + sd] = { pv: pivotAt(g, h.at, ...bParts[p + sd]), axis: h.axis, a: 0 }; }
+    const o = [...(bParts['o' + sd + 't'] || []), ...(bParts['o' + sd + 'b'] || [])];
+    if (o.length) { const h = hingeOf(o); for (const hb of ['t', 'b']) if (bParts['o' + sd + hb]) v.surf['o' + sd + hb] = { pv: pivotAt(g, h.at, ...bParts['o' + sd + hb]), axis: h.axis, a: 0 }; }
+  }
+  v.surfKind = 'b2';
   // no afterburner on a B-2, and the jet's procedural bombs / rockets stay hidden
   v.flame.visible = v.core.visible = false; v.noFlame = true;
   v.bombs.forEach(b => b.traverse(o => { if (o.isMesh) o.visible = false; }));
   v.missiles.forEach(b => b.traverse(o => { if (o.isMesh) o.visible = false; }));
   for (const [i, gun] of v.guns.entries()) gun.position.set(i ? -1.6 : 1.6, -1.2, 0.5);   // the bomb bay, left and right
   mergeStatic(holder); mergeStatic(gear);
-  addLod(v, g, [holder], lo, col, 0.1);
+  const surfPv = Object.values(v.surf).map(s => s.pv);
+  surfPv.forEach(p => mergeStatic(p));
+  addLod(v, g, [holder, ...surfPv], lo, col, 0.1, surfPv);
 };
 // the falling bombs use the bomb from the same model
 whenModels(() => {
