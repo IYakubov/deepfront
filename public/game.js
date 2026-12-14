@@ -4917,7 +4917,7 @@ const flareSalvos = [], FLARE_TRAIL_N = 90;
 const flareGlowMat = (() => {
   const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
   const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.18, 'rgba(255,246,215,1)'); g.addColorStop(0.45, 'rgba(255,190,90,.45)'); g.addColorStop(1, 'rgba(255,140,40,0)');
+  g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(0.16, 'rgba(255,240,205,.7)'); g.addColorStop(0.42, 'rgba(255,185,90,.22)'); g.addColorStop(1, 'rgba(255,140,40,0)');
   c.fillStyle = g; c.fillRect(0, 0, 64, 64);
   return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
 })();
@@ -4975,7 +4975,7 @@ function updateFlares(dt) {
         it.pos.addScaledVector(it.vel, dt);
         it.glow.position.copy(it.pos);
         const fade = it.age > it.burn - 0.5 ? (it.burn - it.age) / 0.5 : 1;
-        it.glow.scale.setScalar((6.5 + Math.random() * 2.2) * fade + 0.5);
+        it.glow.scale.setScalar((4.2 + Math.random() * 1.3) * fade + 0.4);
         it.ptT -= dt;
         if (it.ptT <= 0) { it.ptT = 0.04; it.pts.push({ p: it.pos.clone(), b: it.age }); if (it.pts.length > FLARE_TRAIL_N) it.pts.shift(); }
         if (it.i === 0) S.decoy.copy(it.pos);
