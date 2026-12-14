@@ -407,6 +407,28 @@ const audio = (() => {
     node.connect(master); o.start(t); o.stop(t + 1.7);
     play('hit', 1.1 * k, pan * 0.6, 0.55);
   }
+  // a flare cartridge firing: a dull pop, a bright crack, then the magnesium fizz and crackle as it burns away
+  function flare(pos, vol = 1) {
+    if (!ctx || muted || !noiseBuf) return;
+    const { d, pan } = panOf(pos); const k = vol * Math.max(0, 1 - d / 1400) ** 1.3; if (!ok(k, pan) || k < 0.01) return;
+    const t = ctx.currentTime, out = ctx.createGain(); let node = out;
+    if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan * 0.8)); out.connect(p); node = p; }
+    node.connect(master);
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(170 + Math.random() * 70, t); o.frequency.exponentialRampToValueAtTime(50, t + 0.1);
+    const og = ctx.createGain(); og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.6 * k, t + 0.004); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+    o.connect(og); og.connect(out); o.start(t); o.stop(t + 0.16);
+    const n = ctx.createBufferSource(); n.buffer = noiseBuf;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1300 + Math.random() * 1000; bp.Q.value = 0.8;
+    const ng = ctx.createGain(); ng.gain.setValueAtTime(0.0001, t); ng.gain.exponentialRampToValueAtTime(1.0 * k, t + 0.003); ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    n.connect(bp); bp.connect(ng); ng.connect(out); n.start(t, Math.random() * 1.5, 0.12);
+    const h = ctx.createBufferSource(); h.buffer = noiseBuf; h.loop = true;
+    const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2200 + Math.random() * 800;
+    const am = ctx.createGain(); am.gain.value = 0.55;
+    const lfo = ctx.createOscillator(); lfo.type = 'square'; lfo.frequency.value = 16 + Math.random() * 18;
+    const lg = ctx.createGain(); lg.gain.value = 0.45; lfo.connect(lg); lg.connect(am.gain);                 // crackle
+    const hg = ctx.createGain(); hg.gain.setValueAtTime(0.0001, t); hg.gain.exponentialRampToValueAtTime(0.26 * k, t + 0.05); hg.gain.exponentialRampToValueAtTime(0.0001, t + 1.3);
+    h.connect(hp); hp.connect(am); am.connect(hg); hg.connect(out); h.start(t, Math.random() * 1.5); h.stop(t + 1.35); lfo.start(t); lfo.stop(t + 1.35);
+  }
   // night storm: rolling thunder, and the rain loop
   function thunder(dist = 0.5) {
     if (!ctx || muted || !noiseBuf) return;
@@ -431,7 +453,7 @@ const audio = (() => {
     } else if (!on && rainNode) { rainNode.s.stop(); rainNode = null; }
   }
   const musicState = () => ({ src: music.src.split('/').pop(), paused: music.paused, t: +music.currentTime.toFixed(1), vol: music.volume, err: music.error && music.error.code, ready: music.readyState, musicOff, ctx: ctx && ctx.state, unlocked });
-  return { unlock, play, at, engine, engineOff, jet, heli, setMusicVol, toggle, tone, whoosh, boom, siren, musicState, thunder, rain };
+  return { unlock, play, at, engine, engineOff, jet, heli, setMusicVol, toggle, tone, whoosh, boom, siren, musicState, thunder, rain, flare };
 })();
 $('mute').onclick = () => { audio.unlock(); audio.toggle(); };
 const _a1 = new THREE.Vector3(), _a2 = new THREE.Vector3();
@@ -1177,10 +1199,11 @@ function buildWorld(seed) {
   const crownGeo = new THREE.ConeGeometry(2.8, 9, 6); crownGeo.translate(0, 7, 0);
   const trunkGeo = new THREE.CylinderGeometry(.35, .5, 3.4, 5); trunkGeo.translate(0, 1.7, 0);
   const trees = [];
-  const clusters = ICEMAP ? Array.from({ length: 95 }, () => [(rand() * 2 - 1) * (MAP_X - 150), (rand() * 2 - 1) * (MAP_Z - 80)]) : Array.from({ length: 70 }, () => [(rand() * 2 - 1) * (MAP_X - 200), (rand() * 2 - 1) * 700 - 250]);
-  for (let i = 0; i < (MARSMAP ? 0 : 80000) && trees.length < 8400; i++) {     // nothing grows on Mars
-    const cl = clusters[i % clusters.length];
-    const x = cl[0] + (rand() - .5) * 220, z = cl[1] + (rand() - .5) * 220, y = H(x, z);
+  // 1.5× the trees (12,600), forests spread over the whole map, plus one tree in four standing on its own between them
+  const clusters = Array.from({ length: ICEMAP ? 140 : 105 }, () => [(rand() * 2 - 1) * (MAP_X - 150), (rand() * 2 - 1) * (MAP_Z - 80)]);
+  for (let i = 0; i < (MARSMAP ? 0 : 180000) && trees.length < 12600; i++) {     // nothing grows on Mars
+    const cl = clusters[i % clusters.length], lone = i % 4 === 3;
+    const x = lone ? (rand() * 2 - 1) * (MAP_X - 60) : cl[0] + (rand() - .5) * 320, z = lone ? (rand() * 2 - 1) * (MAP_Z - 60) : cl[1] + (rand() - .5) * 320, y = H(x, z);
     if (y < 3 || y > (ICEMAP ? 240 : 160)) continue;
     if (ICEMAP && (Math.abs(H(x + 6, z) - y) > 5 || Math.abs(H(x, z + 6) - y) > 5 || nearIceRoad(x, z, 12))) continue;
     if (BASES.some(b => Math.hypot(x - b.x, z - b.z) < BASE_R + 90)) continue;
@@ -2124,21 +2147,26 @@ function loadingUI(k, text) {
   el.querySelector('i').style.width = Math.round(k * 100) + '%'; if (text) el.querySelector('b').textContent = text;
 }
 // draw everything once, off screen: every shader is compiled and every texture and mesh is on the GPU before the first battle
+const _wsc = new THREE.Vector4();
 function warmup() {
   const tmp = new THREE.Group(); scene.add(tmp);
-  ['tank', 'jeep', 'plane', 'ship', 'gunner', 'drone', 'soldier'].forEach((t, i) => {
-    const vis = buildVis(t, i % 2, 1); addDetail(t, vis, TEAM_COL[i % 2]); if (t !== 'tank') compact(vis.g, visRefs(vis)); realism(vis.g); dressVis(t, vis, TEAM_COL[i % 2]);
-    vis.g.position.set(camera.position.x + (i - 3) * 30, 0, camera.position.z - 200); tmp.add(vis.g);
+  [['tank'], ['jeep'], ['plane'], ['ship'], ['gunner'], ['drone'], ['soldier'], ['moto'], ['plane', 'b2'], ['plane', 'heli'], ['jeep', 'l9'], ['moto', 'harley']].forEach(([t, skin], i) => {
+    const vis = buildVis(t, i % 2, 1); vis.skin = skin || null; addDetail(t, vis, TEAM_COL[i % 2]); if (t !== 'tank') compact(vis.g, visRefs(vis)); realism(vis.g); dressVis(t, vis, TEAM_COL[i % 2]);
+    vis.g.position.set(camera.position.x + (i - 6) * 30, 0, camera.position.z - 200); tmp.add(vis.g);
   });
   ['dog', 'dino', 'goose'].forEach((k, i) => { if (!MODELS[k]) return; try { const r = buildAnimalRig(k, MODELS[k]); r.root.position.set(camera.position.x + i * 6, 0, camera.position.z - 30); tmp.add(r.root); } catch (e) { console.error(e); } });
   const changed = [];
-  scene.traverse(o => { if (!o.visible) { changed.push([o, 'visible', false]); o.visible = true; } if (o.isMesh && o.frustumCulled) { changed.push([o, 'frustumCulled', true]); o.frustumCulled = false; } });
-  const rt = new THREE.WebGLRenderTarget(64, 64);
-  const prev = renderer.getRenderTarget();
-  renderer.setRenderTarget(rt); renderer.render(scene, camera); renderer.setRenderTarget(prev);
-  rt.dispose();
+  scene.traverse(o => { if (!o.visible && !o.isLight) { changed.push([o, 'visible', false]); o.visible = true; }     // (lights stay as they are: the light count is part of every shader)
+    if ((o.isMesh || o.isSprite || o.isPoints || o.isLine) && o.frustumCulled) { changed.push([o, 'frustumCulled', true]); o.frustumCulled = false; } });
+  // drawn to the screen itself (an off-screen target would compile other shader versions: they differ by output
+  // colour space), clipped to one pixel, so nothing shows; the next frame paints over it
+  const sc = renderer.getScissorTest(); renderer.getScissor(_wsc);
+  renderer.setScissorTest(true); renderer.setScissor(0, 0, 1, 1);
+  renderer.shadowMap.needsUpdate = true; renderer.render(scene, camera);
+  renderer.setScissor(_wsc); renderer.setScissorTest(sc);
   for (const [o, k, v] of changed) o[k] = v;
   scene.remove(tmp);
+  tmp.traverse(o => { if (o.geometry && !o.isInstancedMesh) o.geometry.dispose(); });   // the copies' buffers (materials stay: their shaders are shared)
 }
 const _mb = new THREE.Box3(), _mb2 = new THREE.Box3(), _mv = new THREE.Vector3(), _mv2 = new THREE.Vector3(), _mv3 = new THREE.Vector3();
 
@@ -2196,6 +2224,61 @@ function addLod(v, g, hiParts, lo, col, k, movers = []) {
     }
   }
   v.hiParts = hiParts; v.loParts = loParts; v.lo = false;
+}
+// far away a machine is drawn in one piece per moving part: the meshes of its low-detail model are baked into one per
+// part that moves on its own (turret, rotor, limb…), their materials' colours (texture averages included) stored per vertex
+function bakeLo(v) {
+  if (!v.loParts || v._baked) return; v._baked = true;
+  const vc = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0.15 });
+  vc.userData.real = true; vc.userData.base = new THREE.Color(1, 1, 1); v.mats = (v.mats || []).concat(vc);
+  const out = [], loose = new Map();
+  for (const p of v.loParts) {
+    if (p.isMesh) { if (p.isSkinnedMesh) { out.push(p); continue; } const par = p.parent; if (!loose.has(par)) loose.set(par, []); loose.get(par).push(p); continue; }
+    const ms = []; p.traverse(o => { if (o.isMesh && !o.isSkinnedMesh) ms.push(o); });
+    if (ms.length > 1) bakeMeshes(p, ms, vc);
+    out.push(p);
+  }
+  for (const [par, list] of loose) {
+    const shown = list[0].visible, m = list.length > 1 ? bakeMeshes(par, list, vc) : null;
+    if (m) { m.visible = shown; out.push(m); } else out.push(...list);
+  }
+  // far away a shadow is a few pixels at most: low-detail parts don't cast
+  for (const p of out) p.traverse(o => { if (o.isMesh) o.castShadow = false; });
+  v.loParts = out;
+}
+// average colour of a texture (cached per image), in linear space
+const _texAvg = new WeakMap();
+function texAvg(tex) {
+  const img = tex && tex.image; if (!img || !img.width) return null;
+  let c = _texAvg.get(img); if (c) return c;
+  try {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 8; const x = cv.getContext('2d', { willReadFrequently: true });
+    x.drawImage(img, 0, 0, 8, 8); const d = x.getImageData(0, 0, 8, 8).data; let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 30) continue; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    c = n ? new THREE.Color().setRGB(r / n / 255, g / n / 255, b / n / 255, THREE.SRGBColorSpace) : new THREE.Color(1, 1, 1);
+  } catch (e) { c = new THREE.Color(1, 1, 1); }
+  _texAvg.set(img, c); return c;
+}
+// merge meshes into one child of root, colours per vertex; the originals are removed. Returns the new mesh (or null).
+function bakeMeshes(root, list, mat) {
+  if (!list.length) return null;
+  root.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), geos = [], col = new THREE.Color();
+  for (const m of list) {
+    let g = floatGeo(m.geometry); if (g.index) g = g.toNonIndexed();
+    const out = new THREE.BufferGeometry(); out.setAttribute('position', g.attributes.position);
+    if (g.attributes.normal) out.setAttribute('normal', g.attributes.normal); else out.computeVertexNormals();
+    out.applyMatrix4(_m4.multiplyMatrices(inv, m.matrixWorld));
+    const mm = Array.isArray(m.material) ? m.material[0] : m.material;
+    col.copy(mm && mm.color ? mm.color : col.set(1, 1, 1)); const t = mm && texAvg(mm.map); if (t) col.multiply(t);
+    const n = out.attributes.position.count, ca = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { ca[i * 3] = col.r; ca[i * 3 + 1] = col.g; ca[i * 3 + 2] = col.b; }
+    out.setAttribute('color', new THREE.BufferAttribute(ca, 3)); geos.push(out);
+  }
+  const mg = mergeGeometries(geos); if (!mg) return null;
+  const mesh = new THREE.Mesh(mg, mat); mesh.castShadow = mesh.receiveShadow = true; root.add(mesh);
+  for (const m of list) m.parent.remove(m);
+  return mesh;
 }
 // own copies of the materials (team tint, wreck darkening), lightly tinted towards the team colour
 function ownMats(root, color, k = 0.35) {
@@ -2469,7 +2552,7 @@ function dressVis(type, vis, color) {
   if (MAP_ID === 'mars' && type === 'drone' && MODELS.sship) key = 'sdrone';
   const name = { tank: 'tank', plane: 'jet', ship: 'ship', jeep: 'jeep', icbm: 'topol', drone: 'drone', gunner: 'soldier', soldier: 'soldier', moto: 'moto', l9: 'l9', harley: 'harley', b2: 'b2', heli: 'heli', splane: 'sdrone', sdrone: 'sship' }[key];
   if (!MODELS[name]) return;
-  atOrigin(vis.g, () => { DRESS[key](vis, color); if (MAP_ID === 'mars') marsHelmets(vis); });
+  atOrigin(vis.g, () => { DRESS[key](vis, color); if (MAP_ID === 'mars') marsHelmets(vis); bakeLo(vis); });
   vis.model = true;
   vis.g._sig = NaN;                       // new parts: place them on the next frame
 }
@@ -4821,10 +4904,107 @@ socket.on('mboom', (pid, m) => { const i = sams.findIndex(x => x.id === m.id); i
 socket.on('flare', pid => {
   const p = room && room.players.find(q => q.id === pid); const v = p && vehicles.get(p.vid);
   if (!v) return;
-  for (let i = 0; i < 6; i++) particles.flare(v.pos, _v1.set((Math.random() - .5) * 30, -6 - Math.random() * 8, (Math.random() - .5) * 30));
-  for (const m of sams) if (m.target === v.vid && !m.decoy && Math.random() < 0.75) m.decoy = { pos: v.pos.clone().add(_v2.set(0, -30, 0)) };
+  const decoy = launchFlares(v);
+  for (const m of sams) if (m.target === v.vid && !m.decoy && Math.random() < 0.75) m.decoy = { pos: decoy };
   for (const s of shots) if (s.tv === v.vid && (s.k === 'rocket' || s.k === 'hellfire' || s.hm) && Math.random() < 0.7) { s.tv = null; s.target = null; }
 });
+// ═══════════ FLARES ═══════════
+// A salvo like a real one: the cartridges fire one after another (a jet: 16, upwards and out to both sides in a fan;
+// a helicopter: 12, thrown far out sideways), each a white-hot burning point that starts with the aircraft's speed,
+// slows hard in the air and arcs down, drawing a long white smoke trail that lingers. Each flare is one glow sprite
+// and one trail ribbon (a strip that faces the camera), so a salvo costs a few dozen draws, not hundreds.
+const flareSalvos = [], FLARE_TRAIL_N = 90;
+const flareGlowMat = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.18, 'rgba(255,246,215,1)'); g.addColorStop(0.45, 'rgba(255,190,90,.45)'); g.addColorStop(1, 'rgba(255,140,40,0)');
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+  return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
+})();
+const flareTrailMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: `attribute float aA; attribute float aS; varying float vA; varying float vS; varying float vHot;
+    attribute float aH;
+    void main() { vA = aA; vS = aS; vHot = aH; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `varying float vA; varying float vS; varying float vHot;
+    void main() { float e = 1.0 - vS * vS; vec3 c = mix(vec3(0.93, 0.92, 0.9), vec3(1.0, 0.86, 0.6), vHot);
+      gl_FragColor = vec4(c, vA * e * e); }`,
+});
+// returns the point the seeker missiles now chase: it follows the first flare of the salvo
+function launchFlares(v) {
+  const heli = isHeli(v), n = heli ? 12 : 16, gap = heli ? 0.11 : 0.085;
+  const salvo = { v, heli, items: [], t: 0, decoy: v.pos.clone().add(_v1.set(0, -20, 0)) };
+  for (let i = 0; i < n; i++) salvo.items.push({ at: i * gap, i, on: false, done: false });
+  flareSalvos.push(salvo);
+  return salvo.decoy;
+}
+function spawnFlare(S, it) {
+  const v = S.v, h = v.h || 0, p = v.p || 0, sp = S.heli ? Math.max(0, v.speed || 0) : Math.max(40, v.speed || 0);
+  const f = _v1.set(Math.sin(h) * Math.cos(p), Math.sin(p), Math.cos(h) * Math.cos(p));
+  const right = _v2.set(Math.cos(h), 0, -Math.sin(h)), side = it.i % 2 ? 1 : -1, R = Math.random;
+  const pos = v.pos.clone().addScaledVector(f, S.heli ? -2 : -6).add(_v3.set(0, S.heli ? 0.5 : 0.8, 0));
+  // a jet throws them up and out in a fan (the cartridges sit on its back); a helicopter far out to the sides
+  // (each one a bit further round the fan: the salvo opens out like the photo, not along one line)
+  const fan = it.i / Math.max(1, S.items.length - 1);
+  const out = S.heli ? 55 + R() * 30 : 14 + fan * 30 + R() * 10, up = S.heli ? 4 + R() * 10 : 30 + fan * 22 + R() * 12;
+  const vel = f.clone().multiplyScalar(sp * 0.7).addScaledVector(right, side * out).add(_v3.set(0, up, 0)).addScaledVector(f, -8 - R() * 8);
+  const glow = new THREE.Sprite(flareGlowMat); glow.scale.setScalar(5); glow.position.copy(pos); scene.add(glow);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLARE_TRAIL_N * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(FLARE_TRAIL_N * 2), 1).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('aH', new THREE.BufferAttribute(new Float32Array(FLARE_TRAIL_N * 2), 1).setUsage(THREE.DynamicDrawUsage));
+  const sd = new Float32Array(FLARE_TRAIL_N * 2); for (let k = 0; k < FLARE_TRAIL_N; k++) { sd[k * 2] = -1; sd[k * 2 + 1] = 1; }
+  geo.setAttribute('aS', new THREE.BufferAttribute(sd, 1));
+  const idx = []; for (let k = 0; k < FLARE_TRAIL_N - 1; k++) { const a = k * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  geo.setIndex(idx); geo.setDrawRange(0, 0);
+  const trail = new THREE.Mesh(geo, flareTrailMat); trail.frustumCulled = false; trail.renderOrder = 3; scene.add(trail);
+  Object.assign(it, { on: true, pos, vel, glow, trail, age: 0, burn: 3.2 + R() * 1.2, pts: [], ptT: 0, drag: S.heli ? 0.8 : 1.5 });
+  audio.flare(pos, 0.9);
+}
+const _fT = new THREE.Vector3(), _fV = new THREE.Vector3(), _fN = new THREE.Vector3();
+function updateFlares(dt) {
+  for (let s = flareSalvos.length - 1; s >= 0; s--) {
+    const S = flareSalvos[s]; S.t += dt; let alive = false;
+    for (const it of S.items) {
+      if (it.done) continue; alive = true;
+      if (!it.on) { if (S.t < it.at) continue; if (!S.v || !vehicles.has(S.v.vid) || !S.v.alive) { it.done = true; continue; } spawnFlare(S, it); }
+      it.age += dt;
+      const burning = it.age < it.burn;
+      if (burning) {
+        const dr = Math.exp(-it.drag * dt); it.vel.multiplyScalar(dr); it.vel.y -= 9.8 * dt;
+        it.pos.addScaledVector(it.vel, dt);
+        it.glow.position.copy(it.pos);
+        const fade = it.age > it.burn - 0.5 ? (it.burn - it.age) / 0.5 : 1;
+        it.glow.scale.setScalar((6.5 + Math.random() * 2.2) * fade + 0.5);
+        it.ptT -= dt;
+        if (it.ptT <= 0) { it.ptT = 0.04; it.pts.push({ p: it.pos.clone(), b: it.age }); if (it.pts.length > FLARE_TRAIL_N) it.pts.shift(); }
+        if (it.i === 0) S.decoy.copy(it.pos);
+      } else if (it.glow.parent) scene.remove(it.glow);
+      // the trail: drifts up a little, widens and thins out with age
+      const pts = it.pts, n = pts.length, geo = it.trail.geometry;
+      const pa = geo.attributes.position.array, aa = geo.attributes.aA.array, ah = geo.attributes.aH.array;
+      let any = false;
+      for (let k = 0; k < n; k++) {
+        const q = pts[k], age = it.age - q.b; q.p.y += 0.35 * dt;
+        const a = Math.max(0, 1 - age / 5.5) ** 1.6 * 0.62 * Math.min(1, age / 0.08 + 0.2);
+        if (a > 0.004) any = true;
+        const w = 0.6 + Math.min(5, age * 1.4);
+        const qa = pts[Math.max(0, k - 1)].p, qb = burning && k === n - 1 ? it.pos : pts[Math.min(n - 1, k + 1)].p;
+        _fT.subVectors(qb, qa); if (_fT.lengthSq() < 1e-6) _fT.set(0, 1, 0);
+        _fV.subVectors(camera.position, q.p);
+        _fN.crossVectors(_fT, _fV).normalize().multiplyScalar(w);
+        pa[k * 6] = q.p.x - _fN.x; pa[k * 6 + 1] = q.p.y - _fN.y; pa[k * 6 + 2] = q.p.z - _fN.z;
+        pa[k * 6 + 3] = q.p.x + _fN.x; pa[k * 6 + 4] = q.p.y + _fN.y; pa[k * 6 + 5] = q.p.z + _fN.z;
+        aa[k * 2] = aa[k * 2 + 1] = a;
+        ah[k * 2] = ah[k * 2 + 1] = burning ? Math.max(0, 1 - (it.age - q.b) / 0.35) : 0;
+      }
+      geo.attributes.position.needsUpdate = geo.attributes.aA.needsUpdate = geo.attributes.aH.needsUpdate = true;
+      geo.setDrawRange(0, Math.max(0, n - 1) * 6);
+      if (!burning && !any) { scene.remove(it.trail); it.trail.geometry.dispose(); it.done = true; }
+    }
+    if (!alive) flareSalvos.splice(s, 1);
+  }
+}
 function updateSams(dt) {
   for (let i = sams.length - 1; i >= 0; i--) {
     const m = sams[i];
@@ -6373,8 +6553,8 @@ function botFlares(v, dt) {
   if (ai.flares <= 0 || ai.flareCd > 0) return;
   if (!sams.some(m => m.target === v.vid && !m.decoy && m.pos.distanceTo(v.pos) < 400)) return;
   ai.flares--; ai.flareCd = 2;
-  for (let i = 0; i < 6; i++) particles.flare(v.pos, _v1.set((Math.random() - .5) * 30, -6 - Math.random() * 8, (Math.random() - .5) * 30));
-  for (const m of sams) if (m.target === v.vid && !m.decoy && Math.random() < 0.75) { m.decoy = { pos: v.pos.clone().add(_v2.set(0, -30, 0)) }; }
+  const decoy = launchFlares(v);
+  for (const m of sams) if (m.target === v.vid && !m.decoy && Math.random() < 0.75) { m.decoy = { pos: decoy }; }
   for (const sh of shots) if (sh.tv === v.vid && (sh.k === 'rocket' || sh.k === 'hellfire' || sh.hm) && Math.random() < 0.7) { sh.tv = null; sh.target = null; }
 }
 // FPV: waits at home (no battery spent) until an enemy comes within 1.5 km, then flies at it and blows up on it
@@ -7626,6 +7806,7 @@ function startPlaying(fromStart) {
   $('ui').classList.add('on');
   clearVehicles(); clearShots(); animKey = null;
   syncVehicles(); setupAnimals();
+  try { warmup(); } catch (e) { console.error(e); }
   myVid = null; mode = 'cmd';
   document.body.classList.add('cmdv');
   const b = BASES[myTeam()];
@@ -7837,7 +8018,12 @@ function adaptRes(dt) {
   else return;
   resHold = 20;
   renderer.setPixelRatio(RES_STEPS[resI]); renderer.setSize(innerWidth, innerHeight, false);
+  shadowEvery = resI >= 2 ? 2 : 1;          // two steps down: the shadows are redrawn every other frame
 }
+// the shadow map costs a second pass over everything near the camera; on a slow computer it is redrawn every other frame
+let shadowEvery = 1, shadowN = 0;
+renderer.shadowMap.autoUpdate = false;
+function shadowTick() { shadowN++; renderer.shadowMap.needsUpdate = shadowEvery === 1 || shadowN % shadowEvery === 0; }
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
@@ -7880,8 +8066,9 @@ function frame(now) {
     setShadowSize(450); placeSun(-1200, 0, 60);
     updateGrass(); updateTrees();
   }
-  particles.update(dt);
+  particles.update(dt); updateFlares(dt);
   drawHud(now, dt);
+  shadowTick();
   renderer.render(scene, camera);
 }
 requestAnimationFrame(frame);
