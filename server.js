@@ -15,7 +15,9 @@ const io = new Server(server, { cors: { origin: '*' }, pingInterval: 10000, ping
 // models, textures and sounds are cached by the browser (the game asks for them with a version number)
 app.use('/models', express.static(path.join(__dirname, 'public/models'), { maxAge: '30d', immutable: true }));
 app.use('/audio', express.static(path.join(__dirname, 'public/audio'), { maxAge: '30d' }));
-app.use(express.static(path.join(__dirname, 'public')));
+// the page and the game code: always ask the server whether there is a newer version (Railway builds stamp the files
+// with an old date, so without this a browser keeps running last week's game.js for days)
+app.use(express.static(path.join(__dirname, 'public'), { lastModified: false, setHeaders: res => res.setHeader('Cache-Control', 'no-cache') }));
 app.use('/vendor/three', express.static(path.join(__dirname, 'node_modules/three/build'), { maxAge: '7d' }));
 app.use('/vendor/three-addons', express.static(path.join(__dirname, 'node_modules/three/examples/jsm'), { maxAge: '7d' }));
 
