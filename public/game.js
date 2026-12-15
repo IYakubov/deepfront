@@ -4917,7 +4917,7 @@ const flareSalvos = [], FLARE_TRAIL_N = 90;
 const flareGlowMat = (() => {
   const cv = document.createElement('canvas'); cv.width = cv.height = 64; const c = cv.getContext('2d');
   const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(0.16, 'rgba(255,240,205,.7)'); g.addColorStop(0.42, 'rgba(255,185,90,.22)'); g.addColorStop(1, 'rgba(255,140,40,0)');
+  g.addColorStop(0, 'rgba(255,246,225,.42)'); g.addColorStop(0.2, 'rgba(255,226,180,.26)'); g.addColorStop(0.5, 'rgba(255,180,100,.07)'); g.addColorStop(1, 'rgba(255,150,60,0)');
   c.fillStyle = g; c.fillRect(0, 0, 64, 64);
   return new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true });
 })();
@@ -4927,12 +4927,12 @@ const flareTrailMat = new THREE.ShaderMaterial({
     attribute float aH;
     void main() { vA = aA; vS = aS; vHot = aH; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `varying float vA; varying float vS; varying float vHot;
-    void main() { float e = 1.0 - vS * vS; vec3 c = mix(vec3(0.93, 0.92, 0.9), vec3(1.0, 0.86, 0.6), vHot);
+    void main() { float e = 1.0 - vS * vS; vec3 c = mix(vec3(0.9, 0.89, 0.87), vec3(0.97, 0.88, 0.72), vHot * 0.6);
       gl_FragColor = vec4(c, vA * e * e); }`,
 });
 // returns the point the seeker missiles now chase: it follows the first flare of the salvo
 function launchFlares(v) {
-  const heli = isHeli(v), n = heli ? 12 : 16, gap = heli ? 0.11 : 0.085;
+  const heli = isHeli(v), n = heli ? 12 : 16, gap = heli ? 0.07 : 0.055;
   const salvo = { v, heli, items: [], t: 0, decoy: v.pos.clone().add(_v1.set(0, -20, 0)) };
   for (let i = 0; i < n; i++) salvo.items.push({ at: i * gap, i, on: false, done: false });
   flareSalvos.push(salvo);
@@ -4942,13 +4942,13 @@ function spawnFlare(S, it) {
   const v = S.v, h = v.h || 0, p = v.p || 0, sp = S.heli ? Math.max(0, v.speed || 0) : Math.max(40, v.speed || 0);
   const f = _v1.set(Math.sin(h) * Math.cos(p), Math.sin(p), Math.cos(h) * Math.cos(p));
   const right = _v2.set(Math.cos(h), 0, -Math.sin(h)), side = it.i % 2 ? 1 : -1, R = Math.random;
-  const pos = v.pos.clone().addScaledVector(f, S.heli ? -2 : -6).add(_v3.set(0, S.heli ? 0.5 : 0.8, 0));
+  const pos = v.pos.clone().addScaledVector(f, S.heli ? -2 : -6).add(_v3.set(0, S.heli ? 0.5 : -1.2, 0));
   // a jet throws them up and out in a fan (the cartridges sit on its back); a helicopter far out to the sides
   // (each one a bit further round the fan: the salvo opens out like the photo, not along one line)
   const fan = it.i / Math.max(1, S.items.length - 1);
-  const out = S.heli ? 55 + R() * 30 : 14 + fan * 30 + R() * 10, up = S.heli ? 4 + R() * 10 : 30 + fan * 22 + R() * 12;
+  const out = S.heli ? 55 + R() * 30 : 14 + fan * 30 + R() * 10, up = S.heli ? 4 + R() * 10 : -(16 + fan * 16 + R() * 8);
   const vel = f.clone().multiplyScalar(sp * 0.7).addScaledVector(right, side * out).add(_v3.set(0, up, 0)).addScaledVector(f, -8 - R() * 8);
-  const glow = new THREE.Sprite(flareGlowMat); glow.scale.setScalar(5); glow.position.copy(pos); scene.add(glow);
+  const glow = new THREE.Sprite(flareGlowMat); glow.scale.setScalar(0.01); glow.position.copy(pos); scene.add(glow);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLARE_TRAIL_N * 2 * 3), 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('aA', new THREE.BufferAttribute(new Float32Array(FLARE_TRAIL_N * 2), 1).setUsage(THREE.DynamicDrawUsage));
@@ -4959,7 +4959,7 @@ function spawnFlare(S, it) {
   geo.setIndex(idx); geo.setDrawRange(0, 0);
   const trail = new THREE.Mesh(geo, flareTrailMat); trail.frustumCulled = false; trail.renderOrder = 3; scene.add(trail);
   Object.assign(it, { on: true, pos, vel, glow, trail, age: 0, burn: 3.2 + R() * 1.2, pts: [], ptT: 0, drag: S.heli ? 0.8 : 1.5 });
-  audio.flare(pos, 0.9);
+  audio.at('shoot', pos, 0.42, 1.75 + Math.random() * 0.2, 1400);
 }
 const _fT = new THREE.Vector3(), _fV = new THREE.Vector3(), _fN = new THREE.Vector3();
 function updateFlares(dt) {
@@ -4975,7 +4975,7 @@ function updateFlares(dt) {
         it.pos.addScaledVector(it.vel, dt);
         it.glow.position.copy(it.pos);
         const fade = it.age > it.burn - 0.5 ? (it.burn - it.age) / 0.5 : 1;
-        it.glow.scale.setScalar((4.2 + Math.random() * 1.3) * fade + 0.4);
+        it.glow.scale.setScalar(((2.8 + Math.random() * 0.7) * fade + 0.3) * Math.min(1, it.age / 0.15));
         it.ptT -= dt;
         if (it.ptT <= 0) { it.ptT = 0.04; it.pts.push({ p: it.pos.clone(), b: it.age }); if (it.pts.length > FLARE_TRAIL_N) it.pts.shift(); }
         if (it.i === 0) S.decoy.copy(it.pos);
@@ -4986,9 +4986,9 @@ function updateFlares(dt) {
       let any = false;
       for (let k = 0; k < n; k++) {
         const q = pts[k], age = it.age - q.b; q.p.y += 0.35 * dt;
-        const a = Math.max(0, 1 - age / 5.5) ** 1.6 * 0.62 * Math.min(1, age / 0.08 + 0.2);
+        const a = Math.max(0, 1 - age / 5.5) ** 1.6 * 0.42 * Math.min(1, age / 0.25) * Math.min(1, k / 3);
         if (a > 0.004) any = true;
-        const w = 0.6 + Math.min(5, age * 1.4);
+        const w = 0.25 + Math.min(5, age * 1.4);
         const qa = pts[Math.max(0, k - 1)].p, qb = burning && k === n - 1 ? it.pos : pts[Math.min(n - 1, k + 1)].p;
         _fT.subVectors(qb, qa); if (_fT.lengthSq() < 1e-6) _fT.set(0, 1, 0);
         _fV.subVectors(camera.position, q.p);
