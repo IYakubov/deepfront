@@ -30,6 +30,17 @@ const sideTeam = x => (x < 0 ? 0 : 1);
 const APRON = { x0: 1035, x1: 1190, u0: -128, u1: -30, spine: [-128, -116], arms: [[1170, 22], [1110, 42], [1050, 22]] };
 const apronU = (x, z) => { const t = sideTeam(x); return (z - rwyZ(t)) * (afZ(t, 0) !== 0 ? -1 : 1); };
 const apronFlat = (x, z) => { const ax = Math.abs(x), u = apronU(x, z); return 1 - smooth(10, 60, Math.max(APRON.x0 - ax, ax - APRON.x1, APRON.u0 - u, u - APRON.u1, 0)); };
+// concrete shelters over the parked aircraft (not the helicopters): closed back and sides, open towards the runway
+const SHELTERS = [
+  { x: 1170, z: -345, R: 10.5, H: 8.5, L: 24 },       // jets
+  { x: 1050, z: -345, R: 10.5, H: 8.5, L: 24 },
+  { x: 1110, z: -345, R: 21.5, H: 8.5, L: 20 },       // the B-2
+];
+function shelterOf(team, S) { const z = afZ(team, S.z); return { x: teamX(team, -S.x), z, dir: Math.sign(rwyZ(team) - z) || 1 }; }
+// covers: shelters and caves; a machine inside one is hurt only by a blast inside it (through the open side)
+let COVERS = [];
+const inCover = (c, x, z, y, m) => Math.abs(x - c.x) < c.hx - m && Math.abs(z - c.z) < c.hz - m && (y === null || y < c.top - 0.5);
+function coverOf(v) { for (const c of COVERS) if (inCover(c, v.pos.x, v.pos.z, null, 0) && v.pos.y < c.top) return c; return null; }
 const PORT = [{ x: -1200, z: 520 }, { x: 1200, z: 520 }];
 const SAMS = [[-1010, -110], [-1300, 330], [-1450, -60]];   // team 0, team 1 mirrored
 const HP = { tank: 120, jeep: 50, plane: 70, ship: 260, gunner: 40, icbm: 90, drone: 8, soldier: 30, moto: 35 };
@@ -527,7 +538,7 @@ function compact(g, ex) {
   for (const m of [...g.children]) {
     if (m.isGroup) { if (!ex.has(m) || true) compact(m, ex); continue; }
     if (!m.isMesh || m.isInstancedMesh || m.children.length || ex.has(m) || Array.isArray(m.material)) continue;
-    const at = m.geometry.attributes; if (!at.uv || !at.normal) continue;
+    const at = m.geometry.attributes; if (!at.uv || !at.normal || at.color) continue;     // vertex-coloured pieces keep their colours
     if (!by.has(m.material)) by.set(m.material, []);
     by.get(m.material).push(m);
   }
@@ -659,6 +670,7 @@ const MAP_LIST = [
   { id: 'valley', name: 'Долина', desc: 'Холмы, городки и море на юге' },
   { id: 'ice', name: 'Ледяной остров', desc: 'Зима, горы в центре, ущелья для полётов под ПВО' },
   { id: 'storm', name: 'Ночной шторм', desc: 'Ночь, ливень и молнии; горный лабиринт; без кораблей' },
+  { id: 'canyon', name: 'Каньон', desc: 'Пустыня: красные столовые горы, сухое русло; без воды и кораблей' },
 ];
 // ── Mars: the ground is a real HiRISE height model (baked to a 10 m grid, maps/mars_h.bin) ──
 const MARS = { h: null, GX: 411, GZ: 311, SX: 4100, SZ: 3100, ref: [0, 0] };
@@ -688,6 +700,7 @@ function marsH(x, z) {
 }
 const ISLE = () => MAP_ID === 'ice' || MAP_ID === 'storm';      // the island maps (same outline and bases)
 let MAP_ID = 'valley';
+let CANYON_CAVES = [];             // caves cut into the canyon mesas (filled when the canyon terrain is built)
 const mapName = id => (MAP_LIST.find(m => m.id === id) || MAP_LIST[0]).name;
 
 // ── Ледяной остров ──
@@ -865,6 +878,12 @@ function applyMap(id) {
   scene.fog.near = storm ? 80 : ice ? 420 : 520; scene.fog.far = storm ? 820 : ice ? 2500 : 2700;
   hemi.color.set(storm ? 0x6a7e98 : ice ? 0xe4ecf2 : 0xdde2e5); hemi.groundColor.set(storm ? 0x0a0a0a : ice ? 0x8a929a : 0x504d42);
   hemi.intensity = storm ? 0.16 : 1.45; sun.intensity = storm ? 0.2 : 1.25; sun.color.set(storm ? 0x9db4d8 : 0xe9e8e3);
+  if (MAP_ID === 'canyon') {     // desert: warm dusty haze, clear blue sky above, hard bright sun; no sea anywhere
+    coastZ = () => 1e6;
+    SKY.set(0xd9c7aa); scene.fog.color.copy(SKY); skyTop.set(0x5d93cc);
+    scene.fog.near = 650; scene.fog.far = 3300;
+    hemi.color.set(0xf6e4cc); hemi.groundColor.set(0x7a4a2e); hemi.intensity = 1.3; sun.intensity = 1.6; sun.color.set(0xfff0da);
+  }
   if (ice) iceGrid();
 }
 const waterUniforms = { uTime: { value: 0 } };
@@ -883,9 +902,75 @@ function buildWorld(seed) {
   const rand = mulberry32(seed);
   const n1 = makeNoise(mulberry32(777)), n2 = makeNoise(mulberry32(778));   // terrain is the same every match
   const fbm = (x, z) => { let s = 0, a = 1, f = 1; for (let i = 0; i < 5; i++) { s += (n1(x * f, z * f) - .5) * a; a *= .5; f *= 2.03; } return s; };
-  const ICEMAP = ISLE(), WINTER = MAP_ID === 'ice', STORM = MAP_ID === 'storm', MARSMAP = MAP_ID === 'mars';
+  const ICEMAP = ISLE(), WINTER = MAP_ID === 'ice', STORM = MAP_ID === 'storm', MARSMAP = MAP_ID === 'mars', CANYON = MAP_ID === 'canyon', NOSEA = MARSMAP || CANYON;
   if (ICEMAP) H = iceH;
   else if (MARSMAP) H = marsH;
+  else if (CANYON) {
+    // red flat-topped mesas and buttes on a sandy floor, a dry riverbed winding north to south; the bases, runways,
+    // the road between the bases and the towns stay open ground
+    const n3 = makeNoise(mulberry32(5150)), n4 = makeNoise(mulberry32(5151));
+    const fb = (n, x, z, o) => { let s = 0, a = 1, f = 1, t = 0; for (let i = 0; i < o; i++) { s += (n(x * f, z * f) - .5) * a; t += a; a *= .5; f *= 2.05; } return s / t; };
+    const wadi = catmullPts([[-260, -1250], [-140, -900], [120, -640], [-40, -380], [90, -120], [-80, 160], [130, 460], [-60, 820], [40, 1250]], 8);
+    H = (x, z) => {
+      const ax = Math.abs(x);
+      let h = BASE_Y + 2 + fb(n2, x * 0.004, z * 0.004, 3) * 14 + fb(n4, x * 0.02, z * 0.02, 2) * 1.5;
+      // keep-clear mask: bases, airfields, the road, the towns
+      let clear = 0;
+      for (const b of BASES) clear = Math.max(clear, smooth(BASE_R + 330, BASE_R + 170, Math.hypot(x - b.x, z - b.z)));
+      if (ax > 880) clear = Math.max(clear, smooth(260, 150, Math.abs(z - RWY.z)));
+      if (ax < 1100) clear = Math.max(clear, smooth(95, 55, Math.abs(z - roadZ(x))));
+      for (const p of TOWN_PADS) clear = Math.max(clear, smooth(150, 80, Math.hypot(Math.max(0, Math.abs(x - p.x) - p.hx), Math.max(0, Math.abs(z - p.z) - p.hz))));
+      // mesas: a blobby noise field cut flat at the top, with a second step on the bigger ones, and lone buttes
+      const m = fb(n3, x * 0.0021 + 7, z * 0.0021 - 3, 4) + 0.05 * fb(n4, x * 0.012, z * 0.012, 2);
+      const lift = smooth(0.015, 0.05, m) * (88 + 26 * fb(n4, x * 0.003, z * 0.003, 2)) + smooth(0.13, 0.16, m) * 48;
+      h += lift * (1 - clear);
+      // the dry riverbed: a shallow sandy channel (cuts through the mesas as a gorge)
+      const w = segDist(x, z, wadi), kw = smooth(70, 26, w);
+      if (kw > 0) h = lerp(h, BASE_Y - 3.5, kw);
+      // flat bases, runways and apron
+      let flat = 0;
+      for (const b of BASES) flat = Math.max(flat, 1 - smooth(BASE_R + 50, BASE_R + 190, Math.hypot(x - b.x, z - b.z)));
+      if (ax > RWY.x0 - 60 && ax < RWY.x1 + 60) flat = Math.max(flat, 1 - smooth(RWY.w, RWY.w + 70, Math.abs(z - RWY.z)));
+      if (ax > APRON.x0 - 70 && ax < APRON.x1 + 70) flat = Math.max(flat, apronFlat(x, z));
+      h = lerp(h, BASE_Y, flat);
+      // high cliffs all round the edge of the map
+      if (z < -MAP_Z + 220) h += Math.min(260, (-MAP_Z + 220 - z) * 1.3);
+      if (z > MAP_Z - 220) h += Math.min(260, (z - MAP_Z + 220) * 1.3);
+      if (ax > MAP_X - 140) h += Math.min(260, (ax - MAP_X + 140) * 1.3);
+      return Math.max(1.5, h);
+    };
+    // caves at the foot of the cliffs: a flat slot cut deep into a mesa, roofed over with rock (see the build below)
+    const H0 = H, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]], CR = 14, CL = 42, caves = [];
+    const okZone = (x, z) => BASES.every(b => Math.hypot(x - b.x, z - b.z) > BASE_R + 220) && Math.abs(x) < MAP_X - 260 && Math.abs(z) < MAP_Z - 260 && Math.abs(z - roadZ(x)) > 60;
+    for (let gz = -MAP_Z + 260; gz <= MAP_Z - 260; gz += 30) for (let gx = -MAP_X + 260; gx <= MAP_X - 260; gx += 30) {
+      if (!okZone(gx, gz) || caves.some(c => Math.hypot(c.x - gx, c.z - gz) < 300)) continue;
+      const fl = H0(gx, gz); if (fl > BASE_Y + 9) continue;
+      for (const [dx, dz] of DIRS) {
+        const px = -dz, pz = dx, at = (t, w) => H0(gx + dx * t + px * w, gz + dz * t + pz * w);
+        if (at(-24, 0) > BASE_Y + 10 || at(-24, CR) > BASE_Y + 14 || at(-24, -CR) > BASE_Y + 14) continue;      // open ground in front
+        // the mouth goes where the cliff face is already well above the cave roof, all across its width
+        let e = -1; for (let t = 0; t <= 34; t += 2) if ([-CR - 6, 0, CR + 6].every(w => at(t, w) > fl + 24)) { e = t; break; }
+        if (e < 0) continue;
+        let ok = true; for (const t of [10, 20, 30, CL + 6]) for (const w of [-CR - 10, 0, CR + 10]) if (at(e + t, w) < fl + 55) ok = false;   // solid mesa behind
+        if (!ok) continue;
+        caves.push({ x: gx + dx * e, z: gz + dz * e, dx, dz, fl, n: caves.length }); break;
+      }
+      if (caves.length >= 14) break;
+    }
+    for (const c of caves) { let top = 0; for (let t = 4; t <= CL; t += 6) for (const w of [-CR - 8, 0, CR + 8]) top = Math.max(top, H0(c.x + c.dx * t - c.dz * w, c.z + c.dz * t + c.dx * w)); c.top = top; }
+    CANYON_CAVES = caves;
+    H = (x, z) => {
+      let h = H0(x, z);
+      for (const c of caves) {
+        const u = (x - c.x) * c.dx + (z - c.z) * c.dz, w = Math.abs(-(x - c.x) * c.dz + (z - c.z) * c.dx);
+        if (u < -46 || u > CL + 10 || w > CR + 30) continue;
+        const k = smooth(CR + 14, CR + 4, w) * smooth(CL + 10, CL + 2, u) * smooth(-8, 0, u);
+        h = lerp(h, c.fl, k);
+        if (u < 0) h = lerp(h, c.fl, smooth(CR + 30, CR + 10, w) * smooth(-46, -26, u));     // the rubble in front levelled: a clear way in
+      }
+      return h;
+    };
+  }
   else H = (x, z) => {
     // rolling hills, flattened at both bases and their runways
     let h = BASE_Y + Math.max(-3, fbm(x * 0.0024 + 3, z * 0.0024 - 2) * 85 + 10);
@@ -925,6 +1010,8 @@ function buildWorld(seed) {
   const boxes = [];             // axis-aligned solid blocks {x,z,hx,hz,y0,y1}
   const dummy = new THREE.Object3D();
   const addBox = (x, z, hx, hz, y1) => boxes.push({ x, z, hx, hz, y0: -5, y1 });
+  const covers = [];
+  if (!CANYON) CANYON_CAVES = [];
 
   // ── terrain ──
   const SX = MAP_X * 2 + 900, SZ = MAP_Z * 2 + 900;
@@ -952,6 +1039,8 @@ function buildWorld(seed) {
         cSand = new THREE.Color(1.9, 1.75, 1.3), cWet = new THREE.Color(1.1, 1.02, 0.86), cBase = new THREE.Color(1.15, 1.13, 1.1), cSnow = new THREE.Color(2.6, 2.65, 2.7), c = new THREE.Color();
   const cIce = new THREE.Color(0.8, 0.82, 0.86), cIce2 = new THREE.Color(0.72, 0.76, 0.82), cGrassW = new THREE.Color(0.5, 0.5, 0.4), cRockW = new THREE.Color(0.33, 0.34, 0.37),
         cPeak = new THREE.Color(0.9, 0.92, 0.96), cBaseW = new THREE.Color(0.6, 0.6, 0.6), cShore = new THREE.Color(0.55, 0.57, 0.6);
+  const cDesert = new THREE.Color(1.62, 1.18, 0.78), cDesert2 = new THREE.Color(1.72, 1.32, 0.9), cMesaTop = new THREE.Color(1.5, 0.92, 0.56), cCliff = new THREE.Color(1.12, 0.52, 0.32),
+        cCliff2 = new THREE.Color(1.36, 0.72, 0.44), cWadi = new THREE.Color(1.8, 1.52, 1.12), cBaseD = new THREE.Color(1.3, 1.14, 0.96);
   const cMud = new THREE.Color(1.0, 0.86, 0.66), cWetRock = new THREE.Color(0.72, 0.74, 0.78), cMoss = new THREE.Color(0.95, 1.1, 0.8), cBaseS = new THREE.Color(1.05, 1.05, 1.02);
   for (let i = 0; i < p2.count; i += 3) {
     const x = (p2.getX(i) + p2.getX(i + 1) + p2.getX(i + 2)) / 3, y = (p2.getY(i) + p2.getY(i + 1) + p2.getY(i + 2)) / 3, z = (p2.getZ(i) + p2.getZ(i + 1) + p2.getZ(i + 2)) / 3;
@@ -960,6 +1049,18 @@ function buildWorld(seed) {
       c.setRGB(1, 1, 1);
       if (slope > 0.3) c.multiplyScalar(1 - Math.min(0.25, (slope - 0.3) * 0.6));
       for (const b of BASES) if (Math.hypot(x - b.x, z - b.z) < BASE_R) c.lerp(new THREE.Color(1.25, 1.15, 1.05), 0.35);
+      for (let k = 0; k < 3; k++) { cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b; }
+      continue;
+    }
+    if (CANYON) {   // sand on the floor, red rock with banded strata on the cliffs, orange crust on the mesa tops
+      const band = 0.5 + 0.5 * Math.sin(y * 0.22 + n2(x * 0.01, z * 0.01) * 3);
+      c.copy(cDesert).lerp(cDesert2, n2(x * 0.005, z * 0.005));
+      if (y > 26) c.lerp(cMesaTop, smooth(26, 60, y));
+      if (slope > 0.2) c.copy(cCliff).lerp(cCliff2, band).multiplyScalar(0.92 + 0.12 * smooth(30, 140, y));
+      if (y < BASE_Y - 0.5) c.lerp(cWadi, 0.75);
+      for (const b of BASES) if (Math.hypot(x - b.x, z - b.z) < BASE_R) c.lerp(cBaseD, 0.4);
+      if (inPad(x, z, -4)) c.lerp(cBaseD, 0.3);
+      c.multiplyScalar(0.95 + rand() * 0.08);
       for (let k = 0; k < 3; k++) { cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b; }
       continue;
     }
@@ -1027,7 +1128,7 @@ function buildWorld(seed) {
     sh.vertexShader = 'uniform float uTime;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       transformed.y += sin(position.x * 0.04 + uTime * 0.9) * 0.45 + cos(position.z * 0.055 + uTime * 1.1) * 0.4;`);
   };
-  const water = new THREE.Mesh(wgeo, wmat); water.receiveShadow = true; if (!MARSMAP) group.add(water);
+  const water = new THREE.Mesh(wgeo, wmat); water.receiveShadow = true; if (!NOSEA) group.add(water);
 
   // ── materials ──
   const M = (color, extra = {}) => new THREE.MeshStandardMaterial(Object.assign({ color, roughness: .85, flatShading: true }, extra));
@@ -1069,6 +1170,24 @@ function buildWorld(seed) {
         slab(xc, APRON.spine[0], -RWY.w, w, mA, 0.04);
         slab(xc, APRON.spine[0] + 6, -RWY.w, 0.35, mY, 0.06);                  // centre line
         slab(xc, -82, -80.8, w - 4, mY, 0.06);                                  // stop bar at the nose of the parked aircraft
+      }
+      // the aircraft shelters: a concrete vault over each spot, a back wall, the front open towards the runway.
+      // Their walls stop machines; their roofs stop shells and bombs (they burst on them)
+      for (const S of SHELTERS) { const sh = shelterOf(team, S), n = 20, pos = [], idx = [];
+        for (let i = 0; i <= n; i++) { const a = Math.PI * i / n, x = Math.cos(a) * S.R, y = Math.sin(a) * S.H; for (const zz of [-S.L / 2, S.L / 2]) pos.push(x, y, zz); }
+        for (let i = 0; i < n; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+        const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); vg.setIndex(idx); vg.computeVertexNormals();
+        const mS = new THREE.MeshStandardMaterial({ color: 0x8d8f88, roughness: 0.95, side: THREE.DoubleSide });
+        const hs = new THREE.Group(); hs.position.set(sh.x, BASE_Y, sh.z); if (sh.dir < 0) hs.rotation.y = Math.PI; group.add(hs);
+        const vault = new THREE.Mesh(vg, mS); vault.castShadow = vault.receiveShadow = true; hs.add(vault);
+        const sp = new THREE.Shape(); sp.moveTo(-S.R, 0); for (let i = 1; i <= n; i++) { const a = Math.PI - Math.PI * i / n; sp.lineTo(Math.cos(a) * S.R, Math.sin(a) * S.H); } sp.lineTo(-S.R, 0);
+        const back = new THREE.Mesh(new THREE.ShapeGeometry(sp), mS); back.position.z = -S.L / 2; back.castShadow = back.receiveShadow = true; hs.add(back);
+        const lip = new THREE.Mesh(new THREE.TorusGeometry(S.R, 0.45, 6, 24, Math.PI), new THREE.MeshStandardMaterial({ color: 0x6f716b, roughness: 0.9 })); lip.scale.y = S.H / S.R; lip.position.z = S.L / 2; hs.add(lip);
+        const L2 = S.L / 2;
+        boxes.push({ x: sh.x - S.R, z: sh.z, hx: 0.8, hz: L2, y0: -5, y1: BASE_Y + 4 }, { x: sh.x + S.R, z: sh.z, hx: 0.8, hz: L2, y0: -5, y1: BASE_Y + 4 });
+        boxes.push({ x: sh.x, z: sh.z - sh.dir * L2, hx: S.R, hz: 0.8, y0: -5, y1: BASE_Y + S.H });
+        boxes.push({ x: sh.x, z: sh.z, hx: S.R, hz: L2, y0: BASE_Y + S.H - 1.9, y1: BASE_Y + S.H + 0.6 });     // the roof, above anything that drives in
+        covers.push({ x: sh.x, z: sh.z, hx: S.R, hz: L2, top: BASE_Y + S.H });
       }
     }
     // taxiway to the base
@@ -1127,7 +1246,7 @@ function buildWorld(seed) {
     // garage sheds for tanks / jeeps
     mk(new THREE.BoxGeometry(30, 0.6, 100), mRoof, bx + sx * 115, BASE_Y + 7, bz + 30);
     for (const oz of [-20, 80]) mk(new THREE.CylinderGeometry(0.4, 0.4, 7, 6), mMetal, bx + sx * 115, BASE_Y + 3.5, bz + oz);
-    if (!MARSMAP) {   // pier and port buildings (no sea on Mars)
+    if (!NOSEA) {   // pier and port buildings (no sea on Mars or in the desert)
     const px = PORT[team].x, cz = coastZ(px);
     block(px, cz + 50, 14, 3, 150, mConc, -1.5);
     for (let i = 0; i < 6; i++) mk(new THREE.CylinderGeometry(0.6, 0.6, 6, 6), mDark, px + 6, -1, cz + 0 + i * 25);
@@ -1201,7 +1320,7 @@ function buildWorld(seed) {
   const trees = [];
   // 1.5× the trees (12,600), forests spread over the whole map, plus one tree in four standing on its own between them
   const clusters = Array.from({ length: ICEMAP ? 140 : 105 }, () => [(rand() * 2 - 1) * (MAP_X - 150), (rand() * 2 - 1) * (MAP_Z - 80)]);
-  for (let i = 0; i < (MARSMAP ? 0 : 180000) && trees.length < 12600; i++) {     // nothing grows on Mars
+  for (let i = 0; i < (MARSMAP ? 0 : 180000) && trees.length < (CANYON ? 0 : 12600); i++) {     // nothing grows on Mars
     const cl = clusters[i % clusters.length], lone = i % 4 === 3;
     const x = lone ? (rand() * 2 - 1) * (MAP_X - 60) : cl[0] + (rand() - .5) * 320, z = lone ? (rand() * 2 - 1) * (MAP_Z - 60) : cl[1] + (rand() - .5) * 320, y = H(x, z);
     if (y < 3 || y > (ICEMAP ? 240 : 160)) continue;
@@ -1212,12 +1331,53 @@ function buildWorld(seed) {
     if (boxes.some(b => Math.abs(b.x - x) < b.hx + 4 && Math.abs(b.z - z) < b.hz + 4) || inPad(x, z, 12)) continue;
     trees.push({ x, y, z, s: 0.8 + rand() * 0.8, r: rand() * TAU });
   }
-  const pineMat = camFade(M(STORM ? 0x34482f : ICEMAP ? 0x3d5446 : 0x4b5e36, { roughness: 1 }), 3, 10), trunkMat = M(0x5a4a3a);
+  const pineMat = camFade(M(STORM ? 0x34482f : ICEMAP ? 0x3d5446 : CANYON ? 0x7a7a48 : 0x4b5e36, { roughness: 1 }), 3, 10), trunkMat = M(0x5a4a3a);
   const tr = new THREE.InstancedMesh(trunkGeo, trunkMat, trees.length), cr = new THREE.InstancedMesh(crownGeo, pineMat, trees.length);
   trees.forEach((t, i) => { dummy.position.set(t.x, t.y - .3, t.z); dummy.rotation.set(0, t.r, 0); dummy.scale.setScalar(t.s); dummy.updateMatrix(); tr.setMatrixAt(i, dummy.matrix); cr.setMatrixAt(i, dummy.matrix); });
   cr.castShadow = true;
   const treeProc = new THREE.Group(); treeProc.add(tr, cr); group.add(treeProc);
 
+  // ── caves in the canyon mesas: a rock vault in the slot cut into the cliff, its roof flush with the mesa top ──
+  for (const c of CANYON_CAVES) {
+    const CR = 14, CL = 42, CH = 11, ry = Math.atan2(c.dx, c.dz), n = 18, pos = [], idx = [];
+    const cg = new THREE.Group(); cg.position.set(c.x, c.fl, c.z); cg.rotation.y = ry; group.add(cg);
+    const mIn = M(0x5e3422, { roughness: 1, side: THREE.DoubleSide }), mOut = M(0x8a4a2e, { roughness: 1 });
+    for (let i = 0; i <= n; i++) { const a = Math.PI * i / n, x = Math.cos(a) * CR, y = Math.sin(a) * CH; for (const zz of [0, CL]) { const j = 1 + 0.08 * Math.sin(i * 2.3 + zz); pos.push(x * j, y * j, zz); } }
+    for (let i = 0; i < n; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); vg.setIndex(idx); vg.computeVertexNormals();
+    const vault = new THREE.Mesh(vg, mIn); vault.castShadow = vault.receiveShadow = true; cg.add(vault);
+    const sp = new THREE.Shape(); sp.moveTo(-CR, 0); for (let i = 1; i <= n; i++) { const a = Math.PI - Math.PI * i / n; sp.lineTo(Math.cos(a) * CR, Math.sin(a) * CH); } sp.lineTo(-CR, 0);
+    const back = new THREE.Mesh(new THREE.ShapeGeometry(sp), mIn); back.position.z = CL; cg.add(back);
+    // the rock above and beside the vault, up to the mesa top
+    // rough rock, banded like the cliffs and crusted like the mesa tops, its faces jittered so it isn't a clean box
+    const rockBox = (w, h, l, px, py, pz) => {
+      const g = new THREE.BoxGeometry(w, h, l, 6, Math.max(2, Math.round(h / 6)), 6), p = g.attributes.position, col = [];
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), wy = c.fl + py + y, edge = y > -h / 2 + 0.5;
+        const j = edge ? 1.6 : 0; p.setXYZ(i, x + (n2(x * 0.3 + z * 0.1 + c.n, y * 0.3) - .5) * j * 2, y + (y > h / 2 - 0.5 ? (n2(x * 0.2, z * 0.2 + c.n) - .5) * 3 : 0), z + (n2(z * 0.3 + x * 0.1, y * 0.3 + c.n) - .5) * j * 2);
+        const band = 0.5 + 0.5 * Math.sin(wy * 0.22 + n2(x * 0.01, z * 0.01) * 3);
+        const cc = y > h / 2 - 0.5 ? cMesaTop.clone() : cCliff.clone().lerp(cCliff2, band).multiplyScalar(0.92 + 0.12 * smooth(30, 140, wy));
+        cc.multiplyScalar(0.27); col.push(cc.r, cc.g, cc.b);
+      }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+      const m = new THREE.Mesh(g, mRock); m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; cg.add(m); return m;
+    };
+    const mRock = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
+    const roofH = Math.max(6, c.top - c.fl - CH + 3);
+    rockBox(CR * 2 + 26, roofH, CL + 6, 0, CH - 1 + roofH / 2, 3 + (CL + 6) / 2);
+    for (const sd of [-1, 1]) rockBox(12, CH + 1, CL + 6, sd * (CR + 6), (CH - 1) / 2, 3 + (CL + 6) / 2);
+    // a ragged rim of boulders round the mouth
+    const rr = mulberry32(900 + c.n);
+    for (let i = 0; i <= 9; i++) { const a = Math.PI * i / 9, b = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), mOut); const s = 2.6 + rr() * 2.6;
+      b.scale.set(s * 1.3, s, s); b.position.set(Math.cos(a) * (CR + 2.2), Math.sin(a) * (CH + 1.2) - 0.5, 1.2 + rr() * 1.4); b.rotation.set(rr() * 6, rr() * 6, 0); b.castShadow = true; cg.add(b); }
+    // solid parts (axis-aligned: caves open north, south, east or west)
+    const aabb = (u0, u1, w0, w1, y0, y1) => { const xs = [c.x + c.dx * u0 - c.dz * w0, c.x + c.dx * u1 - c.dz * w1], zs = [c.z + c.dz * u0 + c.dx * w0, c.z + c.dz * u1 + c.dx * w1];
+      return { x: (xs[0] + xs[1]) / 2, z: (zs[0] + zs[1]) / 2, hx: Math.abs(xs[1] - xs[0]) / 2, hz: Math.abs(zs[1] - zs[0]) / 2, y0, y1 }; };
+    boxes.push(aabb(0, CL + 6, CR, CR + 10, -5, c.fl + CH + 1), aabb(0, CL + 6, -CR - 10, -CR, -5, c.fl + CH + 1));     // the side walls
+    boxes.push(aabb(CL, CL + 6, -CR, CR, -5, c.fl + CH + 1));                                                         // the back
+    boxes.push(aabb(1, CL + 6, -CR - 10, CR + 10, c.fl + CH - 1.5, c.fl + CH - 1 + roofH));                          // the roof
+    const ci = aabb(0, CL, -CR, CR, 0, 0); covers.push({ x: ci.x, z: ci.z, hx: ci.hx, hz: ci.hz, top: c.fl + CH });
+  }
   // ── dirt road between the bases, telegraph poles (Ледяной остров: tracks around the mountains) ──
   if (ICEMAP) {
     const rmat = new THREE.MeshStandardMaterial({ color: 0x7d6a55, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -1248,26 +1408,26 @@ function buildWorld(seed) {
     for (let x = -960; x <= 960; x += 64) { const z = roadZ(x) + 10; PR.pole.push([x, H(x, z) + 4, z, 0, 1]); }
   }
   // ── bushes, boulders, hay bales, clouds ──
-  for (let i = 0; i < (MARSMAP ? 0 : 9000) && PR.bush.length < (ICEMAP ? 700 : 2200); i++) {
+  for (let i = 0; i < (MARSMAP ? 0 : 9000) && PR.bush.length < (ICEMAP ? 700 : CANYON ? 2600 : 2200); i++) {
     const x = (rand() * 2 - 1) * (MAP_X - 100), z = ICEMAP ? (rand() * 2 - 1) * (MAP_Z - 60) : (rand() * 2 - 1) * 760 - 240, y = H(x, z);
     if (ICEMAP && (y > 200 || nearIceRoad(x, z, 7))) continue;
-    if (y < 3 || y > 170 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6)) continue;
+    if (y < 3 || y > 170 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8))) continue;
     PR.bush.push([x, y + 0.5, z, rand() * 3, 0.6 + rand() * 1.1]);
   }
-  for (let i = 0; i < 4000 && PR.rock.length < (MARSMAP ? 1400 : 700); i++) {
+  for (let i = 0; i < 6000 && PR.rock.length < (MARSMAP ? 1400 : CANYON ? 2000 : 700); i++) {
     const x = (rand() * 2 - 1) * (MAP_X - 60), z = (rand() * 2 - 1) * (MAP_Z - 100), y = H(x, z);
-    if (y < 1 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6)) continue;
+    if (y < 1 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8))) continue;
     PR.rock.push([x, y + 0.2, z, rand() * 6, 0.5 + rand() * rand() * 3.5, rand() * 3]);
   }
-  for (let i = 0; i < (ICEMAP || MARSMAP ? 0 : 600) && PR.hay.length < 40; i++) {
+  for (let i = 0; i < (ICEMAP || NOSEA ? 0 : 600) && PR.hay.length < 40; i++) {
     const x = (rand() - .5) * 900, z = (rand() - .5) * 700 - 60, y = H(x, z);
     if (y < 4 || Math.abs(H(x + 5, z) - y) > 0.8 || Math.abs(z - roadZ(x)) < 9 || inPad(x, z, 8) || boxes.some(b => Math.abs(b.x - x) < b.hx + 3 && Math.abs(b.z - z) < b.hz + 3)) continue;
     PR.hay.push([x, y + 1.0, z, rand() * 3, 1, Math.PI / 2]);
   }
-  for (let i = 0; i < (MARSMAP ? 0 : 130); i++) { const cx = (rand() * 2 - 1) * (MAP_X + 900), cz = (rand() * 2 - 1) * (MAP_Z + 900), cy = 620 + rand() * 300;
+  for (let i = 0; i < (MARSMAP ? 0 : CANYON ? 22 : 130); i++) { const cx = (rand() * 2 - 1) * (MAP_X + 900), cz = (rand() * 2 - 1) * (MAP_Z + 900), cy = 620 + rand() * 300;
     for (let k = 0; k < 5; k++) PR.cloud.push([cx + (rand() - .5) * 220, cy + (rand() - .5) * 26, cz + (rand() - .5) * 140, 0, 45 + rand() * 60]); }
   // overcast: a layer of grey cloud above everything (planes can climb through it)
-  if (!MARSMAP) { const cv = document.createElement('canvas'); cv.width = cv.height = 512; const g2 = cv.getContext('2d'); const img = g2.createImageData(512, 512);
+  if (!NOSEA) { const cv = document.createElement('canvas'); cv.width = cv.height = 512; const g2 = cv.getContext('2d'); const img = g2.createImageData(512, 512);
     const cn = makeNoise(mulberry32(91)), fb = (x, y) => { let s = 0, a = 0.5, f = 1; for (let o = 0; o < 6; o++) { s += cn(x * f, y * f) * a; a *= 0.5; f *= 2; } return s; };
     for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
       // tile seamlessly: blend the four wrapped copies
@@ -1306,7 +1466,7 @@ function buildWorld(seed) {
 
   compact(group, new Set([...world_radars, ...samSites.map(q => q.rad), ...samSites.map(q => q.turn), ...hangarsW.map(q => q.roof), ...decks]));
   scene.add(group);
-  world = { group, boxes, trees, samSites, seed, map: MAP_ID, boxGrid: new Map(), hangars: hangarsW };
+  world = { group, boxes, trees, samSites, seed, map: MAP_ID, boxGrid: new Map(), hangars: hangarsW, covers }; COVERS = covers;
   stormSetup();
   for (const b of boxes) gridAddBox(b);
   world.treeState = plantTrees(group, trees, treeProc);
@@ -4020,7 +4180,7 @@ function prepTrees() {
   treeTint();
 }
 // the cut-out trees ignore the light: dim them on the night map
-function treeTint() { for (const k of TREE_KINDS) for (const m of k.imp.mat) m.color.setHex(MAP_ID === 'storm' ? 0x353b35 : 0xd8d8d8); }
+function treeTint() { for (const k of TREE_KINDS) for (const m of k.imp.mat) m.color.setHex(MAP_ID === 'storm' ? 0x353b35 : MAP_ID === 'canyon' ? 0xc9b98c : 0xd8d8d8); }
 // trees: [{x, y, z, s (0.8..1.6), r}]; proc: the old procedural trees, shown until the models are in
 function plantTrees(group, trees, proc) {
   const st = { group, trees, proc, cells: new Map(), far: [], model: false };
@@ -4698,7 +4858,13 @@ function spawnShot(k, o, vel, mine, ownerVid, extra = {}) {
   shots.push(s);
 }
 function teamOfVid(vid) { const v = vehicles.get(vid); return v ? v.team : -1; }
+function sheltered(v, pt) {
+  if (v.air) return false;
+  const c = coverOf(v); if (!c) return false;                     // out in the open
+  return !(pt && inCover(c, pt.x, pt.z, pt.y, 0.5));              // only a blast inside (through the open side) reaches it
+}
 function hitVehicle(v, k, pt, scale = 1) {
+  if (sheltered(v, pt)) return;
   const dmg = Math.round((DMG[k][v.type] ?? DMG[k].jeep) * scale);
   if (dmg <= 0) return;
   // machine guns barely scratch armour: only every third hit on a tank or ship takes a point
@@ -7686,6 +7852,10 @@ function buildMinimapBase() {
     const wx = x / MMW * 2 * MMX - MMX, wz = y / MMH * 2 * MMZ - MMZ, hh = H(wx, wz), i = (y * MMW + x) * 4;
     if (hh < 0) { img.data[i] = 50; img.data[i + 1] = 92; img.data[i + 2] = 104; }
     else if (MAP_ID === 'storm') { const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, hh / 520); img.data[i] = Math.max(20, Math.min(160, 62 + k * 50 + sl * 30)); img.data[i + 1] = Math.max(24, Math.min(170, 78 + k * 40 + sl * 30)); img.data[i + 2] = Math.max(20, Math.min(160, 56 + k * 55 + sl * 30)); }
+    else if (MAP_ID === 'canyon') {   // sand, red-brown mesas lit from the north-west
+      const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, Math.max(0, (hh - 20) / 140));
+      img.data[i] = Math.max(60, Math.min(250, 214 - k * 50 + sl * 45)); img.data[i + 1] = Math.max(30, Math.min(220, 170 - k * 80 + sl * 35)); img.data[i + 2] = Math.max(20, Math.min(190, 118 - k * 55 + sl * 25));
+    }
     else if (MAP_ID === 'ice') {   // snow, darker with height, rock on the high ground
       const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e;            // light from the north-west
       const k = Math.min(1, hh / 520), r = hh > 3 ? Math.max(90, Math.min(250, 224 - k * 70 + sl * 40)) : 176;

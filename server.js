@@ -53,7 +53,7 @@ const LAYOUT = [
   ['gunner', -985, 40, Math.PI / 2], ['gunner', -1010, 215, Math.PI / 2], ['gunner', -1150, 405, 0],
 ];
 
-const MAPS = ['valley', 'ice', 'storm'];
+const MAPS = ['valley', 'ice', 'storm', 'canyon'];
 // neutral animals: 20 dogs, six raptor packs (3, 4, 3, 3, 4, 3), 8 goose snipers. Nobody's side; the host's browser moves them.
 const ANIMAL_HP = { dog: 40, dino: 120, goose: 60 };
 const GOOSE_DMG = { soldier: 30, gunner: 20, moto: 15, jeep: 12, drone: 8, plane: 8, icbm: 5, tank: 4, ship: 3 };
@@ -88,7 +88,7 @@ function makeVehicles(map) {
   for (const team of [0, 1]) {
     const count = {};
     for (const [type, x, z, yaw, skin] of LAYOUT) {
-      if ((map === 'storm' || map === 'mars') && type === 'ship') continue;
+      if ((map === 'storm' || map === 'mars' || map === 'canyon') && type === 'ship') continue;   // no sea: no ships
       if (map === 'mars' && skin === 'b2') continue;          // no B-2 on Mars
       const ck = skin || type;
       count[ck] = (count[ck] || 0) + 1;
