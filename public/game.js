@@ -4619,7 +4619,7 @@ function ruinsModels(group) {
     C.uR.value = C.NEAR;
     RUIN_NAMES.forEach((nm, i) => {
       const list = C.placed[i], K = RUIN_KINDS[nm]; if (!list.length || !K) { C.hi.push([]); return; }
-      C.hi.push(K.hi.map(p => { const im = new THREE.InstancedMesh(p.g, p.mat, list.length); im.count = 0; im.frustumCulled = false; im.castShadow = im.receiveShadow = true; group.add(im); return im; }));
+      C.hi.push(K.hi.map(p => { const im = new THREE.InstancedMesh(p.g, p.mat, list.length); im.count = 0; im.frustumCulled = false; im.castShadow = false; im.receiveShadow = true; group.add(im); return im; }));
       const tiles = new Map();                // far houses in 6 tiles per kind, so the ones out of view are not drawn
       list.forEach((t, j) => { const k = Math.min(2, Math.floor((t[0] - C.x0) / ((C.x1 - C.x0) / 3))) * 2 + (t[2] > 0 ? 1 : 0); if (!tiles.has(k)) tiles.set(k, []); tiles.get(k).push(j); });
       for (const js of tiles.values()) for (const g of K.lo) {
@@ -4629,6 +4629,7 @@ function ruinsModels(group) {
       }
     });
     C.at.set(1e9, 0, 1e9);
+    try { renderer.compile(scene, camera); } catch (e) { }
   };
   if (RUIN_KINDS) return make();
   if (RUIN_LOADING) return; RUIN_LOADING = true;
@@ -4662,14 +4663,14 @@ function updateRuins() {
   const C = RUINS_C;
   if (!world || world.map !== 'ruins' || !C.hi.length) return;
   const cx = camera.position.x, cz = camera.position.z;
-  if ((cx - C.at.x) ** 2 + (cz - C.at.z) ** 2 < 144) return;
+  if ((cx - C.at.x) ** 2 + (cz - C.at.z) ** 2 < 900) return;
   C.at.set(cx, 0, cz); C.uAt.value.copy(C.at);
   const R2 = C.NEAR * C.NEAR;
   C.hi.forEach((ims, i) => {
     if (!ims.length) return;
     const list = C.placed[i], m = C.mats[i]; let n = 0;
     for (let j = 0; j < list.length; j++) { const t = list[j]; if ((t[0] - cx) ** 2 + (t[2] - cz) ** 2 < R2) { for (const im of ims) im.instanceMatrix.array.set(m.subarray(j * 16, j * 16 + 16), n * 16); n++; } }
-    for (const im of ims) { im.count = n; im.instanceMatrix.needsUpdate = true; }
+    for (const im of ims) { im.count = n; im.instanceMatrix.clearUpdateRanges(); im.instanceMatrix.addUpdateRange(0, Math.max(1, n) * 16); im.instanceMatrix.needsUpdate = true; }
   });
 }
 // the minimap: houses as dark blocks, the wall as a line
