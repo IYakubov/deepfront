@@ -672,6 +672,7 @@ const MAP_LIST = [
   { id: 'ice', name: 'Ледяной остров', desc: 'Зима, горы в центре, ущелья для полётов под ПВО' },
   { id: 'storm', name: 'Ночной шторм', desc: 'Ночь, ливень и молнии; горный лабиринт; без кораблей' },
   { id: 'canyon', name: 'Каньон', desc: 'Пустыня: красные столовые горы, сухое русло; без воды и кораблей' },
+  { id: 'ruins', name: 'Руины', desc: 'Разрушенный город: улицы среди руин, стена по краю; без воды и кораблей' },
 ];
 // ── Mars: the ground is a real HiRISE height model (baked to a 10 m grid, maps/mars_h.bin) ──
 const MARS = { h: null, GX: 411, GZ: 311, SX: 4100, SZ: 3100, ref: [0, 0] };
@@ -864,9 +865,9 @@ function applyMap(id) {
   MAP_ID = MAP_LIST.some(m => m.id === id) ? id : 'valley';
   const ice = ISLE(), storm = MAP_ID === 'storm', mars = MAP_ID === 'mars';
   TOWN_PADS.length = 0;
-  if (!mars) for (const p of (ice ? ICE.towns : VALLEY_PADS)) TOWN_PADS.push(Object.assign({}, p));
+  if (!mars && MAP_ID !== 'ruins') for (const p of (ice ? ICE.towns : VALLEY_PADS)) TOWN_PADS.push(Object.assign({}, p));
   coastZ = ice ? ICE.coastZ : mars ? () => 1e6 : VALLEY_COAST;
-  roadZ = ice || mars ? () => 1e6 : VALLEY_ROAD;
+  roadZ = ice || mars || MAP_ID === 'ruins' ? () => 1e6 : VALLEY_ROAD;
   GRAV = mars ? 3.7 : 9.8;
   CAM.drone = mars ? [4, 18, 7] : [0, 0, 0];      // Mars space drones: chase camera like a plane
   if (mars) {      // butterscotch sky, dusty haze, a smaller and paler sun
@@ -886,6 +887,12 @@ function applyMap(id) {
     scene.fog.near = 650; scene.fog.far = 3300;
     hemi.color.set(0xf6e4cc); hemi.groundColor.set(0x7a4a2e); hemi.intensity = 1.3; sun.intensity = 1.6; sun.color.set(0xfff0da);
   }
+  if (MAP_ID === 'ruins') {      // a ruined city under a low grey overcast: dusty haze, soft light; no sea
+    coastZ = () => 1e6;
+    SKY.set(0xa6a7a3); scene.fog.color.copy(SKY); skyTop.set(0x7e848a);
+    scene.fog.near = 420; scene.fog.far = 2500;
+    hemi.color.set(0xc9ccd0); hemi.groundColor.set(0x5a5146); hemi.intensity = 1.4; sun.intensity = 1.15; sun.color.set(0xfff1dc);
+  }
   if (ice) iceGrid();
 }
 const waterUniforms = { uTime: { value: 0 } };
@@ -904,7 +911,7 @@ function buildWorld(seed) {
   const rand = mulberry32(seed);
   const n1 = makeNoise(mulberry32(777)), n2 = makeNoise(mulberry32(778));   // terrain is the same every match
   const fbm = (x, z) => { let s = 0, a = 1, f = 1; for (let i = 0; i < 5; i++) { s += (n1(x * f, z * f) - .5) * a; a *= .5; f *= 2.03; } return s; };
-  const ICEMAP = ISLE(), WINTER = MAP_ID === 'ice', STORM = MAP_ID === 'storm', MARSMAP = MAP_ID === 'mars', CANYON = MAP_ID === 'canyon', NOSEA = MARSMAP || CANYON;
+  const ICEMAP = ISLE(), WINTER = MAP_ID === 'ice', STORM = MAP_ID === 'storm', MARSMAP = MAP_ID === 'mars', CANYON = MAP_ID === 'canyon', RUINS = MAP_ID === 'ruins', NOSEA = MARSMAP || CANYON || RUINS;
   if (ICEMAP) H = iceH;
   else if (MARSMAP) H = marsH;
   else if (CANYON) {
@@ -973,6 +980,20 @@ function buildWorld(seed) {
       return h;
     };
   }
+  else if (RUINS) H = (x, z) => {
+    // the ruined city: flat ground inside the wall, the bases and airfields level; low hills beyond the wall that
+    // ease down at the edge of the drawn ground onto a plain
+    const ax = Math.abs(x), az = Math.abs(z);
+    let h = BASE_Y + 0.4 + (n2(x * 0.004, z * 0.004) - .5) * 2.4;
+    let flat = 0;
+    for (const b of BASES) flat = Math.max(flat, 1 - smooth(BASE_R + 45, BASE_R + 130, Math.hypot(x - b.x, z - b.z)));
+    if (ax > RWY.x0 - 80) flat = Math.max(flat, 1 - smooth(RWY.w + 40, RWY.w + 150, Math.abs(z - RWY.z)));
+    if (ax > APRON.x0 - 70 && ax < APRON.x1 + 70) flat = Math.max(flat, apronFlat(x, z));
+    h = lerp(h, BASE_Y, flat);
+    const d = Math.max(ax - RUINS_C.WX - 40, az - RUINS_C.WZ - 40);
+    if (d > 0) h = lerp(h + smooth(0, 230, d) * (70 + 60 * n2(x * 0.005, z * 0.005)) + (n2(x * 0.03, z * 0.03) - .5) * 8 * smooth(0, 60, d), 1.2, smooth(320, 440, d));
+    return Math.max(1.2, h);
+  };
   else H = (x, z) => {
     // rolling hills, flattened at both bases and their runways
     let h = BASE_Y + Math.max(-3, fbm(x * 0.0024 + 3, z * 0.0024 - 2) * 85 + 10);
@@ -1055,6 +1076,7 @@ function buildWorld(seed) {
     if (inPad(x, z, -4)) c.lerp(cBaseD, 0.3);
     return c;
   };
+  const cStreetR = new THREE.Color(0.25, 0.225, 0.19), cRubR = new THREE.Color(0.2, 0.195, 0.185), cConcR = new THREE.Color(0.29, 0.28, 0.26), cHillR = new THREE.Color(0.24, 0.205, 0.16), cHillR2 = new THREE.Color(0.19, 0.18, 0.155);
   const cMud = new THREE.Color(1.0, 0.86, 0.66), cWetRock = new THREE.Color(0.72, 0.74, 0.78), cMoss = new THREE.Color(0.95, 1.1, 0.8), cBaseS = new THREE.Color(1.05, 1.05, 1.02);
   for (let i = 0; i < p2.count; i += 3) {
     const x = (p2.getX(i) + p2.getX(i + 1) + p2.getX(i + 2)) / 3, y = (p2.getY(i) + p2.getY(i + 1) + p2.getY(i + 2)) / 3, z = (p2.getZ(i) + p2.getZ(i + 1) + p2.getZ(i + 2)) / 3;
@@ -1069,6 +1091,16 @@ function buildWorld(seed) {
     if (CANYON) {   // sand on the floor, red rock with banded strata on the cliffs, orange crust on the mesa tops
       canyonCol(c, x, y, z, slope);
       c.multiplyScalar(0.96 + rand() * 0.06);
+      for (let k = 0; k < 3; k++) { cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b; }
+      continue;
+    }
+    if (RUINS) {    // dusty streets, grey rubble in the blocks, pale old concrete on the bases, brown-grey hills beyond the wall
+      const d = Math.max(Math.abs(x) - RUINS_C.WX, Math.abs(z) - RUINS_C.WZ);
+      if (d > 3) c.copy(cHillR).lerp(cHillR2, n2(x * 0.006, z * 0.006)).lerp(cRubR, Math.min(1, slope * 2));
+      else if (ruinClear(x, z, 12)) c.copy(cConcR).lerp(cStreetR, n2(x * 0.02, z * 0.02) * 0.6);
+      else if (ruinStreet(x, z)) c.copy(cStreetR);
+      else c.copy(cRubR);
+      c.multiplyScalar(0.94 + rand() * 0.08);
       for (let k = 0; k < 3; k++) { cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b; }
       continue;
     }
@@ -1122,10 +1154,10 @@ function buildWorld(seed) {
   if (!MARSMAP) tmat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
     vec4 sampledDiffuseColor = texture2D( map, vMapUv );
     vec4 tex2 = texture2D( map, vMapUv * 0.213 + vec2(0.37, 0.71) );
-    diffuseColor *= mix( vec4(1.0), mix( sampledDiffuseColor, tex2, 0.45 ) * ${WINTER ? '2.6' : CANYON ? '2.2' : '1.0'}, ${WINTER ? '0.3' : CANYON ? '0.45' : '1.0'} );`); };
+    diffuseColor *= mix( vec4(1.0), mix( sampledDiffuseColor, tex2, 0.45 ) * ${WINTER ? '2.6' : CANYON || RUINS ? '2.2' : '1.0'}, ${WINTER ? '0.3' : CANYON || RUINS ? '0.45' : '1.0'} );`); };
   tmat.customProgramCacheKey = () => 'terrain_' + MAP_ID;
-  if (CANYON) {   // the sand plain beyond the drawn ground, out to the horizon
-    const plain = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ color: 0xc89a62, roughness: 1 }));
+  if (CANYON || RUINS) {   // the plain beyond the drawn ground, out to the horizon
+    const plain = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ color: RUINS ? 0x6f685e : 0xc89a62, roughness: 1 }));
     plain.rotation.x = -Math.PI / 2; plain.position.y = 0.9; plain.receiveShadow = true; group.add(plain);
   }
   const terrain = new THREE.Mesh(geo, tmat);
@@ -1165,19 +1197,22 @@ function buildWorld(seed) {
   })();
   const flagTex = team => { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 40; const g = cv.getContext('2d'); g.fillStyle = TEAM_CSS[team]; g.fillRect(0, 0, 64, 40); g.fillStyle = '#f3f1e8'; g.font = 'bold 26px sans-serif'; g.textAlign = 'center'; g.fillText(team ? 'Б' : 'А', 32, 30); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t; };
   const samSites = [], hangarsW = [], decks = [];
+  // «Руины»: the runways, aprons and base squares are old concrete, drifted with dust and cracked (UVs in 40 m tiles)
+  const ruinUV = (g, w, h) => { if (RUINS) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 40, uv.getY(i) * h / 40); } return g; };
+  const mRuinC = RUINS ? new THREE.MeshStandardMaterial({ map: ruinTex('tile'), roughness: 1, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }) : null;
   for (const team of [0, 1]) {
     const bx = BASES[team].x, bz = BASES[team].z, sx = team ? -1 : 1;   // sx: direction towards the map centre
     // runway
     const rl = RWY.x1 - RWY.x0 + 40;
-    const rw = new THREE.Mesh(new THREE.PlaneGeometry(RWY.w * 2, rl), new THREE.MeshStandardMaterial({ map: rwTex, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 }));
+    const rw = new THREE.Mesh(new THREE.PlaneGeometry(RWY.w * 2, rl), new THREE.MeshStandardMaterial({ map: RUINS ? ruinTex('rwy') : rwTex, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 }));
     rw.rotation.set(-Math.PI / 2, 0, Math.PI / 2); rw.position.set(teamX(team, -(RWY.x0 + RWY.x1) / 2), BASE_Y + 0.05, rwyZ(team)); rw.receiveShadow = true; group.add(rw);
     // E-shaped apron: the spine and three arms up to the runway, each with a yellow centre line and a stop bar
-    { const mA = new THREE.MeshStandardMaterial({ color: 0x5f6264, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 });
+    { const mA = new THREE.MeshStandardMaterial({ color: RUINS ? 0xe4e0d8 : 0x5f6264, map: RUINS ? ruinTex('tile') : null, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 });
       const mY = new THREE.MeshBasicMaterial({ color: 0xd9b02a, polygonOffset: true, polygonOffsetFactor: -3 });
-      const slab = (xc, u0, u1, w, m, y) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, u1 - u0), m); p.rotation.x = -Math.PI / 2; p.position.set(teamX(team, -xc), BASE_Y + y, afZ(team, RWY.z + (u0 + u1) / 2)); p.receiveShadow = true; group.add(p); };
+      const slab = (xc, u0, u1, w, m, y) => { const p = new THREE.Mesh(ruinUV(new THREE.PlaneGeometry(w, u1 - u0), w, u1 - u0), m); p.rotation.x = -Math.PI / 2; p.position.set(teamX(team, -xc), BASE_Y + y, afZ(team, RWY.z + (u0 + u1) / 2)); p.receiveShadow = true; group.add(p); };
       const xs = APRON.arms.map(a => a[0]), xa = Math.min(...xs) - 11, xb = Math.max(...xs) + 11;
       // spine (a plane along x: width = length along x)
-      { const p = new THREE.Mesh(new THREE.PlaneGeometry(xb - xa, APRON.spine[1] - APRON.spine[0]), mA); p.rotation.x = -Math.PI / 2; p.position.set(teamX(team, -(xa + xb) / 2), BASE_Y + 0.045, afZ(team, RWY.z + (APRON.spine[0] + APRON.spine[1]) / 2)); p.receiveShadow = true; group.add(p); }
+      { const p = new THREE.Mesh(ruinUV(new THREE.PlaneGeometry(xb - xa, APRON.spine[1] - APRON.spine[0]), xb - xa, APRON.spine[1] - APRON.spine[0]), mA); p.rotation.x = -Math.PI / 2; p.position.set(teamX(team, -(xa + xb) / 2), BASE_Y + 0.045, afZ(team, RWY.z + (APRON.spine[0] + APRON.spine[1]) / 2)); p.receiveShadow = true; group.add(p); }
       for (const [xc, w] of APRON.arms) {
         slab(xc, APRON.spine[0], -RWY.w, w, mA, 0.04);
         slab(xc, APRON.spine[0] + 6, -RWY.w, 0.35, mY, 0.06);                  // centre line
@@ -1203,8 +1238,11 @@ function buildWorld(seed) {
       }
     }
     // taxiway to the base
-    const tw = new THREE.Mesh(new THREE.PlaneGeometry(18, 200), new THREE.MeshStandardMaterial({ color: 0x55585a, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 }));
-    tw.rotation.x = -Math.PI / 2; tw.position.set(bx - sx * 60, BASE_Y + 0.04, afZ(team, -130)); tw.receiveShadow = true; group.add(tw);
+    const tw = new THREE.Mesh(ruinUV(new THREE.PlaneGeometry(18, 200), 18, 200), RUINS ? mRuinC : new THREE.MeshStandardMaterial({ color: 0x55585a, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 }));
+    tw.rotation.x = -Math.PI / 2; tw.position.set(bx - sx * 60, BASE_Y + 0.04, afZ(team, -130)); tw.receiveShadow = true; if (!RUINS) group.add(tw);
+    if (RUINS) for (const [cx, cz, w, d] of [[bx, bz + 20, 420, 420], [teamX(team, -1275), -235, 190, 230]]) {    // the base square, the ground by the hangars
+      const p = new THREE.Mesh(ruinUV(new THREE.PlaneGeometry(w, d), w, d), mRuinC); p.rotation.x = -Math.PI / 2; p.position.set(cx, BASE_Y + 0.03, cz); p.receiveShadow = true; group.add(p);
+    }
     // hangars (open towards the runway)
     for (const hx of [-1330, -1210]) {
       const x = teamX(team, hx), z = afZ(team, -330);
@@ -1332,7 +1370,7 @@ function buildWorld(seed) {
   const trees = [];
   // 1.5× the trees (12,600), forests spread over the whole map, plus one tree in four standing on its own between them
   const clusters = Array.from({ length: ICEMAP ? 140 : 105 }, () => [(rand() * 2 - 1) * (MAP_X - 150), (rand() * 2 - 1) * (MAP_Z - 80)]);
-  for (let i = 0; i < (MARSMAP ? 0 : 180000) && trees.length < (CANYON ? 0 : 12600); i++) {     // nothing grows on Mars
+  for (let i = 0; i < (MARSMAP ? 0 : 180000) && trees.length < (CANYON || RUINS ? 0 : 12600); i++) {     // nothing grows on Mars
     const cl = clusters[i % clusters.length], lone = i % 4 === 3;
     const x = lone ? (rand() * 2 - 1) * (MAP_X - 60) : cl[0] + (rand() - .5) * 320, z = lone ? (rand() * 2 - 1) * (MAP_Z - 60) : cl[1] + (rand() - .5) * 320, y = H(x, z);
     if (y < 3 || y > (ICEMAP ? 240 : 160)) continue;
@@ -1425,6 +1463,7 @@ function buildWorld(seed) {
     put(new THREE.SphereGeometry(1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2), M(0xece2cf, { roughness: 0.8 }), domes, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(t[3]); });
     world_villages = sites;
   }
+  if (RUINS) ruinsBuild(group, boxes);
   // ── dirt road between the bases, telegraph poles (Ледяной остров: tracks around the mountains) ──
   if (ICEMAP) {
     const rmat = new THREE.MeshStandardMaterial({ color: 0x7d6a55, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
@@ -1443,7 +1482,7 @@ function buildWorld(seed) {
       const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); rg.setIndex(idx); rg.computeVertexNormals();
       const road = new THREE.Mesh(rg, rmat); road.receiveShadow = true; group.add(road);
     }
-  } else if (!MARSMAP) { const pts = [], idx = []; let n = 0;
+  } else if (!MARSMAP && !RUINS) { const pts = [], idx = []; let n = 0;
     for (let x = -1000; x <= 1000; x += 8) {
       const z = roadZ(x), y = Math.max(H(x, z), H(x, z - 5), H(x, z + 5)) + 0.35;
       pts.push(x, y, z - 5.5, x, y, z + 5.5);
@@ -1455,13 +1494,13 @@ function buildWorld(seed) {
     for (let x = -960; x <= 960; x += 64) { const z = roadZ(x) + 10; PR.pole.push([x, H(x, z) + 4, z, 0, 1]); }
   }
   // ── bushes, boulders, hay bales, clouds ──
-  for (let i = 0; i < (MARSMAP ? 0 : 9000) && PR.bush.length < (ICEMAP ? 700 : CANYON ? 2600 : 2200); i++) {
+  for (let i = 0; i < (MARSMAP ? 0 : 9000) && PR.bush.length < (ICEMAP ? 700 : CANYON ? 2600 : RUINS ? 0 : 2200); i++) {
     const x = (rand() * 2 - 1) * (MAP_X - 100), z = ICEMAP ? (rand() * 2 - 1) * (MAP_Z - 60) : (rand() * 2 - 1) * 760 - 240, y = H(x, z);
     if (ICEMAP && (y > 200 || nearIceRoad(x, z, 7))) continue;
     if (y < 3 || y > 170 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8)) || world_villages.some(p => Math.hypot(p[0] - x, p[1] - z) < 90) || CANYON_CAVES.some(c => Math.hypot(c.x + c.dx * c.u0 - x, c.z + c.dz * c.u0 - z) < 50)) continue;
     PR.bush.push([x, y + 0.5, z, rand() * 3, 0.6 + rand() * 1.1]);
   }
-  for (let i = 0; i < 6000 && PR.rock.length < (MARSMAP ? 1400 : CANYON ? 2000 : 700); i++) {
+  for (let i = 0; i < 6000 && PR.rock.length < (MARSMAP ? 1400 : CANYON ? 2000 : RUINS ? 0 : 700); i++) {
     const x = (rand() * 2 - 1) * (MAP_X - 60), z = (rand() * 2 - 1) * (MAP_Z - 100), y = H(x, z);
     if (y < 1 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8)) || world_villages.some(p => Math.hypot(p[0] - x, p[1] - z) < 90) || CANYON_CAVES.some(c => Math.hypot(c.x + c.dx * c.u0 - x, c.z + c.dz * c.u0 - z) < 50)) continue;
     PR.rock.push([x, y + 0.2, z, rand() * 6, 0.5 + rand() * rand() * 3.5, rand() * 3]);
@@ -1471,10 +1510,10 @@ function buildWorld(seed) {
     if (y < 4 || Math.abs(H(x + 5, z) - y) > 0.8 || Math.abs(z - roadZ(x)) < 9 || inPad(x, z, 8) || boxes.some(b => Math.abs(b.x - x) < b.hx + 3 && Math.abs(b.z - z) < b.hz + 3)) continue;
     PR.hay.push([x, y + 1.0, z, rand() * 3, 1, Math.PI / 2]);
   }
-  for (let i = 0; i < (MARSMAP ? 0 : CANYON ? 22 : 130); i++) { const cx = (rand() * 2 - 1) * (MAP_X + 900), cz = (rand() * 2 - 1) * (MAP_Z + 900), cy = 620 + rand() * 300;
+  for (let i = 0; i < (MARSMAP || RUINS ? 0 : CANYON ? 22 : 130); i++) { const cx = (rand() * 2 - 1) * (MAP_X + 900), cz = (rand() * 2 - 1) * (MAP_Z + 900), cy = 620 + rand() * 300;
     for (let k = 0; k < 5; k++) PR.cloud.push([cx + (rand() - .5) * 220, cy + (rand() - .5) * 26, cz + (rand() - .5) * 140, 0, 45 + rand() * 60]); }
   // overcast: a layer of grey cloud above everything (planes can climb through it)
-  if (!NOSEA) { const cv = document.createElement('canvas'); cv.width = cv.height = 512; const g2 = cv.getContext('2d'); const img = g2.createImageData(512, 512);
+  if (!NOSEA || RUINS) { const cv = document.createElement('canvas'); cv.width = cv.height = 512; const g2 = cv.getContext('2d'); const img = g2.createImageData(512, 512);
     const cn = makeNoise(mulberry32(91)), fb = (x, y) => { let s = 0, a = 0.5, f = 1; for (let o = 0; o < 6; o++) { s += cn(x * f, y * f) * a; a *= 0.5; f *= 2; } return s; };
     for (let y = 0; y < 512; y++) for (let x = 0; x < 512; x++) {
       // tile seamlessly: blend the four wrapped copies
@@ -1514,6 +1553,7 @@ function buildWorld(seed) {
   compact(group, new Set([...world_radars, ...samSites.map(q => q.rad), ...samSites.map(q => q.turn), ...hangarsW.map(q => q.roof), ...decks]));
   scene.add(group);
   world = { group, boxes, trees, samSites, seed, map: MAP_ID, boxGrid: new Map(), hangars: hangarsW, covers }; COVERS = covers;
+  if (!RUINS) RUINS_C.hi = [];
   stormSetup();
   for (const b of boxes) gridAddBox(b);
   world.treeState = plantTrees(group, trees, treeProc);
@@ -4446,6 +4486,193 @@ function xformBoxes(list, x, y, z, ry) {
   const c = Math.cos(ry), s = Math.sin(ry), odd = Math.abs(Math.round(s)) === 1;
   return list.map(b => ({ x: x + b.x * c + b.z * s, z: z - b.x * s + b.z * c, hx: odd ? b.hz : b.hx, hz: odd ? b.hx : b.hz, y0: y + b.y0, y1: y + b.y1 }));
 }
+// ═══════════ RUINED CITY (map 'ruins') ═══════════
+// Streets on a 120 m grid (98 m blocks, 22 m streets; the street middles fall on the bots' 20 m path grid), packed
+// with ruined houses from one model of 22 kinds, some stacked into taller wrecks. The bases and airfields are open
+// squares inside the city; a wall of concrete T-wall slabs with watchtowers round it is the edge of the battlefield.
+// Drawing: the houses near the camera in full detail, the rest of the city as simple shapes.
+const RUINS_C = {
+  x0: -1479, x1: 1499, z0: -1019, z1: 999, BLOCK: 98, STREET: 22, WX: 1560, WZ: 1060, NEAR: 200,
+  SIZE: { '01': [7.54, 6.47, 6.61], '02': [6.68, 6.44, 8.96], '03': [5.18, 6.19, 7.71], '04': [5.4, 7.74, 7.45], '05': [7.97, 8.59, 6.29], '06': [5.35, 7.74, 7.45],
+          '07': [8.55, 7.69, 6.07], '08': [5.08, 8.08, 7.38], '09': [6.01, 8.28, 7.88], '10': [6.21, 6.11, 8.53], '11': [5.08, 8.08, 7.38], '12': [6.65, 6.44, 8.96],
+          '13': [6.22, 6.1, 8.45], '14': [7.99, 6.91, 7.54], '15': [8.53, 7.71, 6.07], '16': [5.21, 6.78, 7.9], '17': [6.01, 8.28, 7.88], '18': [7.72, 6.47, 6.85],
+          '19': [8, 8.59, 6.27], '20': [5.21, 6.78, 7.94], '21': [8.04, 6.91, 7.52], '22': [5.19, 6.22, 7.69] },   // model size (x, height, z) of each house at scale 1
+  placed: [], mats: [], foot: [], hi: [], lo: [], group: null,
+  at: new THREE.Vector3(1e9, 0, 1e9), uAt: { value: new THREE.Vector3(1e9, 0, 1e9) }, uR: { value: 260 },
+};
+const RUIN_NAMES = Object.keys(RUINS_C.SIZE).sort();
+let RUIN_KINDS = null, RUIN_LOADING = false;
+const RUIN_TEX = {};
+// open ground inside the city: each base and the ground round it, the runway and apron, helipads, ПВО sites, the far MG nest
+const RUIN_SPOTS = [[1430, 250, 48], [1430, 205, 48], [1010, -110, 32], [1300, 330, 32], [1450, -60, 32], [1150, 405, 28], [995, 315, 16]];
+function ruinClear(x, z, m = 0) {
+  const ax = Math.abs(x), b = BASES[x < 0 ? 0 : 1];
+  if (Math.hypot(x - b.x, z - b.z) < BASE_R + 45 + m) return true;
+  if (ax > RWY.x0 - 50 - m && ax < RWY.x1 + 30 + m && z > RWY.z + APRON.u0 - 22 - m && z < RWY.z + RWY.w + 28 + m) return true;
+  return RUIN_SPOTS.some(([px, pz, r]) => Math.hypot(ax - px, z - pz) < r + m);
+}
+function ruinStreet(x, z) {
+  const C = RUINS_C, P = C.BLOCK + C.STREET;
+  if (x < C.x0 || x > C.x1 || z < C.z0 || z > C.z1) return true;
+  return ((x - C.x0) % P + P) % P > C.BLOCK || ((z - C.z0) % P + P) % P > C.BLOCK;
+}
+// old concrete: weathered slabs, drifted dust, cracks; 'rwy' also has faded runway paint (no wrap), 'tile' repeats
+function ruinTex(kind) {
+  if (RUIN_TEX[kind]) return RUIN_TEX[kind];
+  const rwy = kind === 'rwy', R = mulberry32(rwy ? 61 : 67), cv = document.createElement('canvas'); cv.width = rwy ? 256 : 512; cv.height = rwy ? 2048 : 512;
+  const c = cv.getContext('2d'), W = cv.width, Hh = cv.height;
+  const wrap = (f) => { for (const dx of rwy ? [0] : [-W, 0, W]) for (const dy of rwy ? [0] : [-Hh, 0, Hh]) { c.save(); c.translate(dx, dy); f(); c.restore(); } };
+  c.fillStyle = '#7b776f'; c.fillRect(0, 0, W, Hh);
+  for (let i = 0; i < (rwy ? 1400 : 900); i++) { const x = R() * W, y = R() * Hh, w = 6 + R() * 40, h = 6 + R() * 40, v = 96 + R() * 34, col = `rgba(${v + 4},${v},${v - 8},${0.2 + R() * 0.3})`; wrap(() => { c.fillStyle = col; c.fillRect(x, y, w, h); }); }
+  c.strokeStyle = 'rgba(40,38,34,.5)'; c.lineWidth = 1.3;                               // slab joints
+  const js = rwy ? W / 4 : W / 6;
+  for (let y = 0; y <= Hh; y += js) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  for (let x = 0; x <= W; x += js) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, Hh); c.stroke(); }
+  if (rwy) {                                                                             // faded centre dashes, threshold bars and edge lines
+    c.fillStyle = 'rgba(206,200,186,.42)';
+    for (let y = 120; y < Hh - 120; y += 96) c.fillRect(W / 2 - 3, y, 6, 50);
+    for (const yy of [18, Hh - 78]) for (let k = 0; k < 8; k++) c.fillRect(22 + k * (W - 44) / 8, yy, 14, 60);
+    c.fillRect(6, 0, 3, Hh); c.fillRect(W - 9, 0, 3, Hh);
+  }
+  for (let i = 0; i < (rwy ? 150 : 60); i++) {                                            // cracks: wandering branching lines
+    let x = R() * W, y = R() * Hh, a = R() * 6.28; const pts = [[x, y]], alpha = 0.22 + R() * 0.3, lw = rwy ? 0.5 + R() * 0.6 : 0.6 + R() * 1.0, n = 8 + R() * 18;
+    for (let k = 0; k < n; k++) { a += (R() - .5) * 1.2; x += Math.cos(a) * (6 + R() * 12); y += Math.sin(a) * (6 + R() * 12); pts.push([x, y]); }
+    wrap(() => { c.strokeStyle = `rgba(28,26,22,${alpha})`; c.lineWidth = lw; c.beginPath(); pts.forEach(([px, py], k) => k ? c.lineTo(px, py) : c.moveTo(px, py)); c.stroke(); });
+  }
+  for (let i = 0; i < (rwy ? 60 : 26); i++) {                                             // drifted dust
+    const x = R() * W, y = R() * Hh, rr = 30 + R() * 110;
+    wrap(() => { const g = c.createRadialGradient(x, y, 4, x, y, rr); g.addColorStop(0, 'rgba(140,132,118,.45)'); g.addColorStop(1, 'rgba(140,132,118,0)'); c.fillStyle = g; c.fillRect(x - rr, y - rr, rr * 2, rr * 2); });
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  if (!rwy) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return (RUIN_TEX[kind] = t);
+}
+// the city: houses and their colliders (one solid block per footprint, up to the top of its stack), the wall, rubble
+function ruinsBuild(group, boxes) {
+  const C = RUINS_C, R = mulberry32(4242), P = C.BLOCK + C.STREET, placed = RUIN_NAMES.map(() => []), foot = [], dummy = new THREE.Object3D();
+  const size = k => C.SIZE[RUIN_NAMES[k]];
+  for (let bx = C.x0; bx + C.BLOCK <= C.x1 + 0.1; bx += P) for (let bz = C.z0; bz + C.BLOCK <= C.z1 + 0.1; bz += P) {
+    const mid = Math.max(0, 1 - Math.hypot((bx + C.BLOCK / 2) / 1500, (bz + C.BLOCK / 2) / 1000) / 1.4);
+    if (R() < 0.06) continue;                                                         // a flattened block: an open rubble field
+    for (let x = bx + 9; x < bx + C.BLOCK - 6; x += 15 + R() * 4) for (let z = bz + 9; z < bz + C.BLOCK - 6; z += 15 + R() * 4) {
+      if (R() < 0.12 || ruinClear(x, z, 14)) continue;
+      const k = Math.floor(R() * RUIN_NAMES.length), s = 1.9 + R() * 0.6, q = Math.floor(R() * 4), sz = size(k);
+      const hx = (q % 2 ? sz[2] : sz[0]) * s / 2, hz = (q % 2 ? sz[0] : sz[2]) * s / 2;
+      const px = Math.min(Math.max(x, bx + 1 + hx), bx + C.BLOCK - 1 - hx), pz = Math.min(Math.max(z, bz + 1 + hz), bz + C.BLOCK - 1 - hz);   // kept off the street
+      const y = H(px, pz) - 0.6; let top = y + sz[1] * s * 0.9;
+      placed[k].push([px, y, pz, q * Math.PI / 2, s]);
+      if (R() < 0.18 + mid * 0.35) {                                                  // a second house on top: a taller wreck
+        const k2 = Math.floor(R() * RUIN_NAMES.length), y2 = y + sz[1] * s * 0.82, s2 = s * 0.97;
+        placed[k2].push([px, y2, pz, (q + 1 + Math.floor(R() * 3)) * Math.PI / 2, s2]); top = y2 + size(k2)[1] * s2 * 0.9;
+        if (R() < mid * 0.45) { const k3 = Math.floor(R() * RUIN_NAMES.length), y3 = y2 + size(k2)[1] * s2 * 0.8, s3 = s * 0.95; placed[k3].push([px, y3, pz, Math.floor(R() * 4) * Math.PI / 2, s3]); top = y3 + size(k3)[1] * s3 * 0.85; }
+      }
+      boxes.push({ x: px, z: pz, hx: hx * 0.92, hz: hz * 0.92, y0: -5, y1: top });
+      foot.push([px, pz, hx, hz]);
+    }
+  }
+  C.placed = placed; C.foot = foot; C.group = group; C.hi = []; C.lo = []; C.at.set(1e9, 0, 1e9);
+  C.mats = placed.map(list => { const a = new Float32Array(list.length * 16); list.forEach((t, j) => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.setScalar(t[4]); dummy.updateMatrix(); dummy.matrix.toArray(a, j * 16); }); return a; });
+  const inst = (g, m, list, f, shadow = true) => { const im = new THREE.InstancedMesh(g, m, list.length); list.forEach((t, j) => { f(t); dummy.updateMatrix(); im.setMatrixAt(j, dummy.matrix); }); im.castShadow = shadow; im.receiveShadow = true; group.add(im); return im; };
+  // rubble heaps (big ones in the blocks, small on the streets; no colliders) and broken telegraph poles along the streets
+  const rub = [], poles = [];
+  for (let i = 0; i < 11000; i++) {
+    const x = C.x0 + R() * (C.x1 - C.x0), z = C.z0 + R() * (C.z1 - C.z0), st = ruinStreet(x, z); let s = 0.6 + R() * 1.8;
+    if (ruinClear(x, z, -25) && R() < 0.9) continue;
+    if (st || ruinClear(x, z)) s = Math.min(s, 0.55 + R() * 0.4);
+    rub.push([x, H(x, z), z, R() * 6, s * 1.6, s * 0.6, s * 1.3]);
+  }
+  for (let x = C.x0 + C.BLOCK + 4; x < C.x1; x += P) for (let z = C.z0; z < C.z1; z += 38) if (R() < 0.7 && !ruinClear(x, z, 6)) poles.push([x, H(x, z) + 4.3, z, (R() - .5) * 0.3]);
+  inst(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x8a8579, roughness: 1, flatShading: true }), rub, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.set(t[4], t[5], t[6]); }, false);
+  inst(new THREE.CylinderGeometry(0.15, 0.2, 9, 5), new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 1 }), poles, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(t[3], 0, t[3] * 0.5); dummy.scale.setScalar(1); });
+  // the wall: tall T-wall slabs on a wide foot, watchtowers at the corners and every 300 m; solid to everything on the ground
+  { const WX = C.WX, WZ = C.WZ, SL = 3.2, slabs = [], towers = [];
+    const run = (x0, z0, x1, z1) => { const L = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(L / SL), ry = Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2;
+      for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t; slabs.push([x, H(x, z) - 0.2, z, ry, 0.9 + R() * 0.08]); }
+      for (let d = 0; d < L - 1; d += 300) { const t = d / L; towers.push([x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]); } };
+    run(-WX, -WZ, WX, -WZ); run(WX, -WZ, WX, WZ); run(WX, WZ, -WX, WZ); run(-WX, WZ, -WX, -WZ);
+    const pan = new THREE.BoxGeometry(SL - 0.12, 6, 0.45); pan.translate(0, 3.6, 0); const ft = new THREE.BoxGeometry(SL - 0.12, 0.6, 1.6); ft.translate(0, 0.3, 0);
+    const mC = new THREE.MeshStandardMaterial({ color: 0xa29d92, roughness: 0.95 });
+    for (const g of [pan, ft]) inst(g, mC, slabs, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.set(1, t[4], 1); });
+    const top = BASE_Y + 7;
+    boxes.push({ x: 0, z: -WZ, hx: WX + 1, hz: 1, y0: -5, y1: top }, { x: 0, z: WZ, hx: WX + 1, hz: 1, y0: -5, y1: top }, { x: -WX, z: 0, hx: 1, hz: WZ + 1, y0: -5, y1: top }, { x: WX, z: 0, hx: 1, hz: WZ + 1, y0: -5, y1: top });
+    const mT = new THREE.MeshStandardMaterial({ color: 0x6b665e, roughness: 0.9 }), leg = new THREE.BoxGeometry(0.3, 12, 0.3), cab = new THREE.BoxGeometry(4.4, 2.6, 4.4), roof = new THREE.BoxGeometry(5.2, 0.4, 5.2);
+    const legs = [], cabs = [], roofs = [];
+    for (const [x, z] of towers) { const y = H(x, z); for (const [lx, lz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) legs.push([x + lx, y + 6, z + lz]); cabs.push([x, y + 13.3, z]); roofs.push([x, y + 14.9, z]); boxes.push({ x, z, hx: 2.4, hz: 2.4, y0: -5, y1: y + 15 }); }
+    const at = t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); };
+    inst(leg, mT, legs, at); inst(cab, mT, cabs, at); inst(roof, mT, roofs, at);
+  }
+  ruinsModels(group);
+}
+// the house models: full detail (models/ruins.glb) and a plain low-poly version for far away (models/ruins_lo.glb)
+function ruinsModels(group) {
+  const C = RUINS_C;
+  const make = () => {
+    if (C.group !== group || !RUIN_KINDS) return;
+    const loMat = new THREE.MeshStandardMaterial({ color: 0x98938b, roughness: 1, flatShading: true });
+    // the far houses are hidden where the detailed ones are drawn: inside NEAR of the point the near set was picked from
+    loMat.onBeforeCompile = sh => {
+      sh.uniforms.uAt = C.uAt; sh.uniforms.uR = C.uR;
+      sh.vertexShader = 'uniform vec3 uAt;\nuniform float uR;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+        { vec3 c0 = (modelMatrix * instanceMatrix[3]).xyz; if (distance(c0.xz, uAt.xz) < uR) gl_Position = vec4(2.0, 2.0, 2.0, 1.0); }`);
+    };
+    loMat.customProgramCacheKey = () => 'ruins_lo';
+    C.uR.value = C.NEAR;
+    RUIN_NAMES.forEach((nm, i) => {
+      const list = C.placed[i], K = RUIN_KINDS[nm]; if (!list.length || !K) { C.hi.push([]); return; }
+      C.hi.push(K.hi.map(p => { const im = new THREE.InstancedMesh(p.g, p.mat, list.length); im.count = 0; im.frustumCulled = false; im.castShadow = im.receiveShadow = true; group.add(im); return im; }));
+      for (const g of K.lo) { const im = new THREE.InstancedMesh(g, loMat, list.length); im.instanceMatrix.array.set(C.mats[i]); im.instanceMatrix.needsUpdate = true; im.castShadow = false; im.receiveShadow = true; group.add(im); C.lo.push(im); }
+    });
+    C.at.set(1e9, 0, 1e9);
+  };
+  if (RUIN_KINDS) return make();
+  if (RUIN_LOADING) return; RUIN_LOADING = true;
+  const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
+  const load = f => new Promise((ok, no) => L.load(`models/${f}?v=${ASSET_V}`, ok, undefined, no));
+  // each house as plain float geometry at its own origin (centred, standing on y = 0); the far version shares the offset
+  const parts = (root, nm, off) => {
+    const k = root.getObjectByName('RootNode').children.find(o => o.name === nm); if (!k) return [];
+    const out = []; k.traverse(o => { if (!o.isMesh) return; const src = o.geometry, g = new THREE.BufferGeometry();
+      for (const [an, at] of Object.entries(src.attributes)) { if (an !== 'position' && an !== 'uv') continue; const n = at.count, sz = at.itemSize, arr = new Float32Array(n * sz); for (let i = 0; i < n; i++) for (let c = 0; c < sz; c++) arr[i * sz + c] = at.getComponent(i, c); g.setAttribute(an, new THREE.BufferAttribute(arr, sz)); }
+      if (src.index) g.setIndex(new THREE.BufferAttribute(new Uint32Array(src.index.array), 1));
+      g.applyMatrix4(o.matrixWorld); out.push({ g, mat: o.material }); });
+    if (!off) { const bb = new THREE.Box3(); for (const p of out) { p.g.computeBoundingBox(); bb.union(p.g.boundingBox); } off = new THREE.Vector3((bb.min.x + bb.max.x) / 2, bb.min.y, (bb.min.z + bb.max.z) / 2); }
+    for (const p of out) { p.g.translate(-off.x, -off.y, -off.z); p.g.computeVertexNormals(); p.g.computeBoundingSphere(); }
+    return { out, off };
+  };
+  Promise.all([load('ruins.glb'), load('ruins_lo.glb')]).then(([hi, lo]) => {
+    hi.scene.updateMatrixWorld(true); lo.scene.updateMatrixWorld(true);
+    const kinds = {};
+    for (const nm of RUIN_NAMES) {
+      const h = parts(hi.scene, nm); if (!h.out || !h.out.length) continue;
+      for (const p of h.out) { p.mat.color.setRGB(0.92, 0.9, 0.86); p.mat.metalness = 0; p.mat.roughness = 0.95; }
+      const l = parts(lo.scene, nm, h.off);
+      kinds[nm] = { hi: h.out, lo: (l.out || []).map(p => p.g) };
+    }
+    RUIN_KINDS = kinds; RUIN_LOADING = false; make();
+  }).catch(e => { RUIN_LOADING = false; console.warn('ruins models', e); });
+}
+// every frame: pick the houses within NEAR of the camera for full detail (only when the camera has moved ~12 m)
+function updateRuins() {
+  const C = RUINS_C;
+  if (!world || world.map !== 'ruins' || !C.hi.length) return;
+  const cx = camera.position.x, cz = camera.position.z;
+  if ((cx - C.at.x) ** 2 + (cz - C.at.z) ** 2 < 144) return;
+  C.at.set(cx, 0, cz); C.uAt.value.copy(C.at);
+  const R2 = C.NEAR * C.NEAR;
+  C.hi.forEach((ims, i) => {
+    if (!ims.length) return;
+    const list = C.placed[i], m = C.mats[i]; let n = 0;
+    for (let j = 0; j < list.length; j++) { const t = list[j]; if ((t[0] - cx) ** 2 + (t[2] - cz) ** 2 < R2) { for (const im of ims) im.instanceMatrix.array.set(m.subarray(j * 16, j * 16 + 16), n * 16); n++; } }
+    for (const im of ims) { im.count = n; im.instanceMatrix.needsUpdate = true; }
+  });
+}
+// the minimap: houses as dark blocks, the wall as a line
+function ruinsMinimap(c) {
+  c.fillStyle = 'rgba(78,74,70,.9)';
+  for (const [x, z, hx, hz] of RUINS_C.foot) { const [a, b] = mmP(x - hx, z - hz), [d, e] = mmP(x + hx, z + hz); c.fillRect(a, b, Math.max(1, d - a), Math.max(1, e - b)); }
+  c.strokeStyle = 'rgba(200,196,186,.9)'; c.lineWidth = 2;
+  const [a, b] = mmP(-RUINS_C.WX, -RUINS_C.WZ), [d, e] = mmP(RUINS_C.WX, RUINS_C.WZ); c.strokeRect(a, b, d - a, e - b);
+}
 function setupTowns(group, seed) {
   const st = { group, pieces: [], done: false };
   const build = () => {
@@ -6175,7 +6402,7 @@ socket.on('lockwarn', () => { lockWarnUntil = performance.now() + 1400; });
 // back (no crash), machines on the ground just stop. Returns true near the wall (for the warning)
 const ZONE = { X: MAP_X + 1160, Z: MAP_Z + 1160, WARN: 160 };   // the warning about 1 km out past the battle zone, the wall 160 m further
 function zoneWall(v) {
-  if (MAP_ID !== 'canyon' || !v || !v.alive) return false;
+  if ((MAP_ID !== 'canyon' && MAP_ID !== 'ruins') || !v || !v.alive) return false;
   const ax = Math.abs(v.pos.x), az = Math.abs(v.pos.z), air = v.type === 'plane' || v.type === 'drone';
   if (ax > ZONE.X) { v.pos.x = Math.sign(v.pos.x) * ZONE.X; if (air) { if (Math.sin(v.h) * v.pos.x > 0) v.h = -v.h; } else v.speed = 0; if (v.vel) v.vel.x = 0; if (v.vx != null) v.vx = 0; }
   if (az > ZONE.Z) { v.pos.z = Math.sign(v.pos.z) * ZONE.Z; if (air) { if (Math.cos(v.h) * v.pos.z > 0) v.h = Math.PI - v.h; } else v.speed = 0; if (v.vel) v.vel.z = 0; if (v.vz != null) v.vz = 0; }
@@ -7994,6 +8221,11 @@ function buildMinimapBase() {
     const wx = x / MMW * 2 * MMX - MMX, wz = y / MMH * 2 * MMZ - MMZ, hh = H(wx, wz), i = (y * MMW + x) * 4;
     if (hh < 0) { img.data[i] = 50; img.data[i + 1] = 92; img.data[i + 2] = 104; }
     else if (MAP_ID === 'storm') { const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, hh / 520); img.data[i] = Math.max(20, Math.min(160, 62 + k * 50 + sl * 30)); img.data[i + 1] = Math.max(24, Math.min(170, 78 + k * 40 + sl * 30)); img.data[i + 2] = Math.max(20, Math.min(160, 56 + k * 55 + sl * 30)); }
+    else if (MAP_ID === 'ruins') {   // streets and squares light, rubble a little darker; hills beyond the wall
+      const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, Math.max(0, (hh - 12) / 120));
+      const v0 = Math.max(Math.abs(wx) - RUINS_C.WX, Math.abs(wz) - RUINS_C.WZ) > 0 ? 122 - k * 30 + sl * 40 : ruinClear(wx, wz, 8) ? 150 : ruinStreet(wx, wz) ? 132 : 116;
+      img.data[i] = v0 + 4; img.data[i + 1] = v0; img.data[i + 2] = v0 - 8;
+    }
     else if (MAP_ID === 'canyon') {   // sand, red-brown mesas lit from the north-west
       const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, Math.max(0, (hh - 20) / 140));
       img.data[i] = Math.max(60, Math.min(250, 214 - k * 50 + sl * 45)); img.data[i + 1] = Math.max(30, Math.min(220, 170 - k * 80 + sl * 35)); img.data[i + 2] = Math.max(20, Math.min(190, 118 - k * 55 + sl * 25));
@@ -8007,6 +8239,7 @@ function buildMinimapBase() {
     img.data[i + 3] = 255;
   }
   c.putImageData(img, 0, 0);
+  if (MAP_ID === 'ruins') ruinsMinimap(c);
   if (ISLE()) {                                                   // dirt tracks
     c.strokeStyle = 'rgba(120,98,76,.85)'; c.lineWidth = 1.6;
     for (const line of iceRoadSegs()) { c.beginPath(); line.forEach(([x, z], k) => { const [px, py] = mmP(x, z); k ? c.lineTo(px, py) : c.moveTo(px, py); }); c.stroke(); }
@@ -8362,7 +8595,7 @@ function frame(now) {
     updateShots(dt);
     updateAnimals(dt, now);
     updateSpotting(dt);
-    updateGrass(); updateTrees();
+    updateGrass(); updateTrees(); updateRuins();
     for (const r of world_radars) r.rotation.y += dt * 1.5;
     if (mode === 'drive') updateDriveCam(dt); else updateCmd(dt);
     updateMarkers(); updateAnimalMarker();
@@ -8376,7 +8609,7 @@ function frame(now) {
     camera.position.set(-1200 + Math.sin(menuAngle) * 420, 160, 60 + Math.cos(menuAngle) * 420);
     camera.lookAt(-1200, 10, 60);
     setShadowSize(450); placeSun(-1200, 0, 60);
-    updateGrass(); updateTrees();
+    updateGrass(); updateTrees(); updateRuins();
   }
   particles.update(dt); updateFlares(dt);
   drawHud(now, dt);
