@@ -5625,7 +5625,7 @@ function driveGround(v, dt, frozen) {
   if (crew) { audio.engine('moto', Math.abs(thr), Math.abs(v.speed) / maxF); return; }
   const tp = _v3.set(v.pos.x, v.pos.y + (tank ? 2.4 : moto ? 1.3 : 2.3), v.pos.z);
   const want = Math.atan2(aimPt.x - tp.x, aimPt.z - tp.z);
-  const rate = kv ? 0.45 : tank ? 0.9 : 3.5;
+  const rate = kv ? 0.25 : tank ? 0.9 : 3.5;
   v.aimYaw = wrap(v.aimYaw + Math.max(-rate * dt, Math.min(rate * dt, wrap(want - v.aimYaw))));
   if (tank) { v.vis.g.updateMatrixWorld(true); v.vis.tip.getWorldPosition(tp); }   // the shell starts at the muzzle
   const dist = Math.hypot(aimPt.x - tp.x, aimPt.z - tp.z), dy = aimTargetY() - tp.y;
@@ -6691,7 +6691,7 @@ function botTankGun(v, t, dt) {
   const dist = o.distanceTo(t.pos), lead = dist / SPEC.shell.speed;
   const ax = t.pos.x + Math.sin(t.h) * (t.speed || 0) * lead, az = t.pos.z + Math.cos(t.h) * (t.speed || 0) * lead;
   const want = Math.atan2(ax - o.x, az - o.z), wantP = Math.atan2(t.pos.y + 1.2 - o.y, Math.hypot(ax - o.x, az - o.z));
-  const kv = v.skin === 'kv2', tr = kv ? 0.45 : 0.9;
+  const kv = v.skin === 'kv2', tr = kv ? 0.25 : 0.9;
   v.aimYaw = wrap(v.aimYaw + Math.max(-tr * dt, Math.min(tr * dt, wrap(want - v.aimYaw))));
   v.aimPitch += (Math.max(-0.15, Math.min(0.6, wantP)) - v.aimPitch) * Math.min(1, dt * 4);
   ai.reload -= dt; ai.losT += dt;
