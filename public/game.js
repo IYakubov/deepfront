@@ -5619,7 +5619,7 @@ function driveGround(v, dt, frozen) {
     }
     gunMarker = mp;
     if (mouseFire && reload <= 0 && !chatOpen) {
-      reload = kv ? 8 : 4;
+      reload = kv ? 12 : 4;
       v.vis.g.updateMatrixWorld(true);
       const o = v.vis.tip.getWorldPosition(new THREE.Vector3());
       const dir = fwd(v.aimYaw, v.aimPitch, new THREE.Vector3());
@@ -6670,7 +6670,7 @@ function botTankGun(v, t, dt) {
   ai.reload -= dt; ai.losT += dt;
   if (ai.losT > 0.5) { ai.losT = 0; ai.los = autoSees(v, t); if (!ai.los) ai.blindT = (ai.blindT || 0) + 0.5; else ai.blindT = 0; if (ai.blindT > 5) { ai.target = null; return; } }
   if (ai.reload > 0 || !ai.los || Math.abs(wrap(want - v.aimYaw)) > 0.025 || Math.abs(v.speed) > 4 || wantP > 0.62) return;
-  ai.reload = (kv ? 8 : 4) + Math.random() * 1.5;
+  ai.reload = (kv ? 12 : 4) + Math.random() * 1.5;
   const miss = Math.min(0.03, dist / 12000);
   const dir = fwd(v.aimYaw + (Math.random() - .5) * miss, v.aimPitch + (Math.random() - .5) * miss, new THREE.Vector3());
   fireShot(kv ? 'kvshell' : 'shell', o.clone(), dir, { owner: v.vid });
@@ -7801,7 +7801,7 @@ function drawHud(now, dt) {
     if (p) {
       const col = onEnemy ? '#ff5a46' : light ? '#f3f1e8' : ready ? '#9bdc6a' : '#e3a53c';
       if (v.type === 'tank') {
-        const tk = Math.max(0, Math.min(1, 1 - reload / (v.skin === 'kv2' ? 8 : 4)));
+        const tk = Math.max(0, Math.min(1, 1 - reload / (v.skin === 'kv2' ? 12 : 4)));
         const rcol = onEnemy ? '#ff5a46' : ready ? '#5fe07a' : '#e3a53c';
         tankReticle(c, p[0], p[1], tk, rcol, sniper, Math.round(dist) + ' м');
       } else ring(c, p[0], p[1], light ? 9 : 14, col);
@@ -7962,7 +7962,7 @@ function updateBottom() {
   const set = (i, l, val) => { $('g' + i + 'l').textContent = l; $('g' + i).textContent = val; };
   const bar = (i, l, frac, col) => { $('g' + i + 'l').textContent = l; $('g' + i).style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%'; $('g' + i).style.background = col; };
   set(1, 'КМ/Ч', Math.round(Math.abs(v.speed) * 3.6));
-  if (v.type === 'tank') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, v.skin === 'kv2' ? 'ГАУБИЦА' : 'ПУШКА', 1 - reload / (v.skin === 'kv2' ? 8 : 4), reload > 0 ? '#e3a53c' : '#9bdc6a'); bar(4, 'БРОНЯ', k, '#9aa39a'); set(5, 'SHIFT / ПКМ', sniper ? 'ОБЗОР' : 'ПРИЦЕЛ'); }
+  if (v.type === 'tank') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, v.skin === 'kv2' ? 'ГАУБИЦА' : 'ПУШКА', 1 - reload / (v.skin === 'kv2' ? 12 : 4), reload > 0 ? '#e3a53c' : '#9bdc6a'); bar(4, 'БРОНЯ', k, '#9aa39a'); set(5, 'SHIFT / ПКМ', sniper ? 'ОБЗОР' : 'ПРИЦЕЛ'); }
   else if (v.skin === 'harley') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ДРОБОВИК', reload > 0 ? 1 - reload / HARLEY.RELOAD : 1, reload > 0 ? '#e0b050' : '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'ЭКИПАЖ', 'ВЫ САМИ'); }
   else if (v.type === 'moto') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУЛЕМЁТ', 1, '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, mySeat ? 'ВОДИТЕЛЬ' : 'СТРЕЛОК', mySeat ? (v.driver ? nameOf(v.driver) : '—') : (v.gunner && v.gunner !== myId ? nameOf(v.gunner) : 'ВЫ САМИ')); }
   else if (v.type === 'jeep') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУЛЕМЁТ', 1, '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'КЛИК', 'ОГОНЬ'); }
