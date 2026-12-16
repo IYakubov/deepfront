@@ -2683,6 +2683,21 @@ function prepModels() {
 // the tracks are chains of separate links; a vertex shader slides every link along the loop around the wheels.
 // Per vertex we store where it sits along the loop (s) and how far outside the loop's line it is (d).
 const TRK_K = 128;
+// a strip of steel track links (the KV-2's belts): dark plates, a raised grouser across each, pins at the joints
+let _kvTrack = null;
+function KV_TRACK_TEX() {
+  if (!_kvTrack) {
+    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const c = cv.getContext('2d');
+    c.fillStyle = '#2f2c27'; c.fillRect(0, 0, 64, 256);
+    for (let i = 0; i < 10; i++) { const y = i * 25.6;
+      c.fillStyle = '#4a463e'; c.fillRect(3, y + 2, 58, 20);                 // the plate
+      c.fillStyle = '#625d52'; c.fillRect(6, y + 9, 52, 6);                  // the grouser
+      c.fillStyle = '#1c1a17'; c.fillRect(0, y + 22, 64, 3.6);               // the gap and pin
+      c.fillStyle = '#7a7466'; c.fillRect(2, y + 23, 4, 2); c.fillRect(58, y + 23, 4, 2); }
+    _kvTrack = new THREE.CanvasTexture(cv); _kvTrack.wrapS = _kvTrack.wrapT = THREE.RepeatWrapping; _kvTrack.colorSpace = THREE.SRGBColorSpace; _kvTrack.anisotropy = 4;
+  }
+  return _kvTrack;
+}
 function trackRig(mesh) {
   const geo = mesh.geometry;
   if (!geo.userData.trk) {
@@ -2867,10 +2882,77 @@ const DRESS = {
     const gun = pivotAt(turret, new THREE.Vector3(0, gb.isEmpty() ? ring.y + 1.2 : (gb.min.y + gb.max.y) / 2, zCut), ...gunParts);
     const tip = new THREE.Object3D(); gun.add(tip);
     tip.position.copy(gun.worldToLocal(new THREE.Vector3(0, gb.isEmpty() ? ring.y + 1.2 : (gb.min.y + gb.max.y) / 2, zMax + 0.2)));
-    // tracks slide like the other tanks' (if the mesh allows it)
-    const trk = []; const tracks = holder.getObjectByName('tracks');
-    if (tracks) tracks.traverse(o => { if (o.isMesh) { try { const r = trackRig(o); r.mat.userData.base = r.mat.userData.base || r.mat.color.clone(); v.mats.push(r.mat); trk.push(r); o.userData.keep = true; } catch (e) {} } });
-    Object.assign(v, { turret, gun, tip, barrel: gunParts[0] || null, wheels: [], tracks: [], trk });
+    // tracks: the model's own links don't survive being made light enough, so each side gets a belt of steel links
+    // wrapped round the running gear (a loop from front to back, flat on the ground); its links scroll as it drives
+    const tracksNode = holder.getObjectByName('tracks'), tb = new THREE.Box3().setFromObject(tracksNode); tracksNode.visible = false;
+    const belts = [], W = 0.7, TH = 0.09, yb = tb.min.y + TH, yt = tb.max.y - TH, r = (yt - yb) / 2, zf = tb.max.z - r - TH, zr = tb.min.z + r + TH;
+    // the loop: along the bottom front→back, up round the back, along the top back→front, down round the front
+    const loop = []; const N = 14;
+    loop.push([zf, yb]); loop.push([zr, yb]);
+    for (let i = 1; i < N; i++) { const a = -Math.PI / 2 - Math.PI * i / N; loop.push([zr + Math.cos(a) * r, yb + r + Math.sin(a) * r]); }
+    loop.push([zr, yt]); loop.push([zf, yt]);
+    for (let i = 1; i < N; i++) { const a = Math.PI / 2 - Math.PI * i / N; loop.push([zf + Math.cos(a) * r, yb + r + Math.sin(a) * r]); }
+    loop.push([zf, yb]);
+    const trackTex = KV_TRACK_TEX();
+    for (const side of [-1, 1]) {
+      const xo = side > 0 ? tb.max.x : tb.min.x, xi = xo - side * W, pos = [], uv = [], idx = [];
+      let sAcc = 0; const ring = [];
+      for (let i = 0; i < loop.length; i++) {
+        const [z, y] = loop[i], [z0, y0] = loop[Math.max(0, i - 1)], [z1, y1] = loop[Math.min(loop.length - 1, i + 1)];
+        if (i) sAcc += Math.hypot(z - loop[i - 1][0], y - loop[i - 1][1]);
+        let tz = z1 - z0, ty = y1 - y0; const tl = Math.hypot(tz, ty) || 1; tz /= tl; ty /= tl;
+        const nz = ty, ny = -tz;                       // outward normal of a loop run this way round
+        ring.push({ z, y, nz, ny, s: sAcc * 0.6 });
+      }
+      const quad = (a, b2, c, d) => idx.push(a, b2, c, b2, d, c);
+      for (const [face, ox, k] of [['out', 1, 0], ['in', 0, 0]]) {
+        const base = pos.length / 3;
+        for (const q of ring) for (const x of [xo, xi]) { const off = face === 'out' ? TH : 0; pos.push(x, q.y + q.ny * off, q.z + q.nz * off); uv.push(x === xo ? 0 : 1, q.s); }
+        for (let i = 0; i < ring.length - 1; i++) { const a = base + i * 2; if (face === 'out') quad(a, a + 1, a + 2, a + 3); else quad(a, a + 2, a + 1, a + 3); }
+      }
+      for (const x of [xo, xi]) {                                       // the two edges of the belt
+        const base = pos.length / 3;
+        for (const q of ring) { pos.push(x, q.y, q.z, x, q.y + q.ny * TH, q.z + q.nz * TH); uv.push(0.02, q.s, 0.02, q.s); }
+        for (let i = 0; i < ring.length - 1; i++) { const a = base + i * 2; if ((x === xo) === (side > 0)) quad(a, a + 2, a + 1, a + 3); else quad(a, a + 1, a + 2, a + 3); }
+      }
+      const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g2.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g2.setIndex(idx); g2.computeVertexNormals();
+      const tex = trackTex.clone(); tex.needsUpdate = true;
+      const belt = new THREE.Mesh(g2, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.35, side: THREE.DoubleSide }));
+      belt.castShadow = belt.receiveShadow = true; g.add(belt); belts.push(tex);
+    }
+    // road wheels, return rollers, sprocket and idler: cut apart and each hung on its own axle
+    const wheelsNode = holder.getObjectByName('wheels'), wm = []; wheelsNode.traverse(o => { if (o.isMesh) wm.push(o); });
+    // the mesh's own connected pieces (tyre, hub, bolts...); pieces sharing a centre make one wheel
+    const pieces = [], triKey = new Map(), ck = p => Math.round(p.x * 1e4) + ',' + Math.round(p.y * 1e4) + ',' + Math.round(p.z * 1e4);
+    for (const m of wm) {
+      m.updateMatrixWorld(true);
+      const ps = m.geometry.attributes.position, ix = m.geometry.index, n = ix ? ix.count : ps.count, gi = j => ix ? ix.getX(j) : j;
+      const par = new Int32Array(ps.count); for (let i = 0; i < ps.count; i++) par[i] = i;
+      const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; }, uni = (a, b2) => { a = find(a); b2 = find(b2); if (a !== b2) par[a] = b2; };
+      const weld = new Map(); for (let i = 0; i < ps.count; i++) { const k2 = Math.round(ps.getX(i) * 2e4) + ',' + Math.round(ps.getY(i) * 2e4) + ',' + Math.round(ps.getZ(i) * 2e4); const w0 = weld.get(k2); if (w0 == null) weld.set(k2, i); else uni(i, w0); }
+      for (let i = 0; i < n; i += 3) { uni(gi(i), gi(i + 1)); uni(gi(i), gi(i + 2)); }
+      const bb = new Map(), P = new THREE.Vector3();
+      for (let i = 0; i < ps.count; i++) { const r0 = find(i); let b = bb.get(r0); if (!b) bb.set(r0, b = new THREE.Box3()); b.expandByPoint(P.fromBufferAttribute(ps, i).applyMatrix4(m.matrixWorld)); }
+      const local = new Map(); for (const [r0, b] of bb) { const pc = { b, c: b.getCenter(new THREE.Vector3()), tris: [] }; local.set(r0, pc); pieces.push(pc); }
+      const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+      for (let i = 0; i < n; i += 3) { A.fromBufferAttribute(ps, gi(i)); B.fromBufferAttribute(ps, gi(i + 1)); C.fromBufferAttribute(ps, gi(i + 2)); const cen = A.add(B).add(C).multiplyScalar(1 / 3).applyMatrix4(m.matrixWorld); local.get(find(gi(i))).tris.push(ck(cen)); }
+    }
+    const groups = [];
+    for (const p of pieces.sort((a, b2) => (b2.b.max.y - b2.b.min.y) - (a.b.max.y - a.b.min.y))) {
+      const sz = p.b.getSize(new THREE.Vector3()), fixed = sz.z > 1.2;            // a piece across several wheels stays put
+      let gr = fixed ? null : groups.find(q => !q.fixed && Math.sign(q.c.x) === Math.sign(p.c.x) && Math.hypot(q.c.y - p.c.y, q.c.z - p.c.z) < 0.22);
+      if (!gr) groups.push(gr = { c: p.c.clone(), fixed, id: groups.length });
+      for (const t of p.tris) triKey.set(t, gr.id);
+    }
+    const byGroup = {};
+    for (const m of wm) for (const [k2, part] of Object.entries(splitMesh(m, cen => { const q = triKey.get(ck(cen)); return q == null ? 'f' : q; }))) (byGroup[k2] = byGroup[k2] || []).push(part);
+    const wheels = [];
+    for (const [k2, list] of Object.entries(byGroup)) {
+      const gr = groups[+k2], bb = boxOf(list), sz = bb.getSize(new THREE.Vector3());
+      if (k2 === 'f' || !gr || gr.fixed || sz.y < 0.25) continue;                 // bits and pieces stay on the hull
+      const p = pivotAt(g, new THREE.Vector3(bb.getCenter(_mv).x, gr.c.y, gr.c.z), ...list); p.userData.r = Math.max(0.15, sz.y / 2); wheels.push(p);
+    }
+    Object.assign(v, { turret, gun, tip, barrel: gunParts[0] || null, wheels, tracks: belts, trk: null });
     mergeStatic(holder);
   },
   plane(v, col) {
