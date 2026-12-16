@@ -2683,24 +2683,6 @@ function prepModels() {
 // the tracks are chains of separate links; a vertex shader slides every link along the loop around the wheels.
 // Per vertex we store where it sits along the loop (s) and how far outside the loop's line it is (d).
 const TRK_K = 128;
-// a strip of steel track links (the KV-2's belts): dark plates, a raised grouser across each, pins at the joints
-let _kvTrack = null; const KV_LINKS = 6;     // links per texture repeat (a repeat is 1.67 m of track: a link about 28 cm)
-function KV_TRACK_TEX() {
-  if (!_kvTrack) {
-    const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const c = cv.getContext('2d');
-    c.fillStyle = '#2f2c27'; c.fillRect(0, 0, 64, 256);
-    for (let i = 0; i < KV_LINKS; i++) { const y = i * 256 / KV_LINKS, hh = 256 / KV_LINKS;
-      c.fillStyle = '#4a463e'; c.fillRect(3, y + 2, 58, hh * 0.78);           // the plate
-      c.fillStyle = '#6a6457'; c.fillRect(6, y + hh * 0.3, 52, hh * 0.22);     // the grouser
-      c.fillStyle = '#1c1a17'; c.fillRect(0, y + hh * 0.84, 64, hh * 0.16);    // the gap and pin
-      c.fillStyle = '#7a7466'; c.fillRect(2, y + hh * 0.88, 4, 3); c.fillRect(58, y + hh * 0.88, 4, 3);
-      c.fillStyle = '#5a5447'; c.fillRect(0, y + 1, 8, hh * 0.72);             // the links' sides (the belt's edges sample this strip)
-      c.fillStyle = '#433f35'; c.fillRect(0, y + hh * 0.5, 8, hh * 0.1);
-      c.fillStyle = '#181613'; c.fillRect(0, y + hh * 0.76, 8, hh * 0.24); }
-    _kvTrack = new THREE.CanvasTexture(cv); _kvTrack.wrapS = _kvTrack.wrapT = THREE.RepeatWrapping; _kvTrack.colorSpace = THREE.SRGBColorSpace; _kvTrack.anisotropy = 4;
-  }
-  return _kvTrack;
-}
 function trackRig(mesh) {
   const geo = mesh.geometry;
   if (!geo.userData.trk) {
@@ -2860,7 +2842,7 @@ const DRESS = {
     // tracks: every track mesh gets its own sliding-link material
     const trackMeshes = []; for (const tn of nodes(/^(Track_low|Link_low)/)) tn.traverse(o => { if (o.isMesh) trackMeshes.push(o); });
     const trk = [];
-    for (const m of trackMeshes) { try { const r = trackRig(m); r.mat.userData.base = r.mat.userData.base || r.mat.color.clone(); v.mats.push(r.mat); trk.push(r); m.userData.keep = true; } catch (e) { console.warn('track rig', e); } }
+    for (const m of trackMeshes) { try { const r = trackRig(m); r.side = Math.sign(new THREE.Box3().setFromObject(m).getCenter(_mv).x) || 0; r.mat.userData.base = r.mat.userData.base || r.mat.color.clone(); v.mats.push(r.mat); trk.push(r); m.userData.keep = true; } catch (e) { console.warn('track rig', e); } }
     Object.assign(v, { turret, gun, tip, barrel: cannon, wheels, tracks: [], trk });
     mergeStatic(model);
     if (MODELS.tank_lo) { const lo = MODELS.tank_lo.clone(true); lo.scale.setScalar(S); lo.position.copy(model.position); lo.visible = false; addLod(v, g, [model, turret, ...wheels], lo, col, 0.42, [gun, turret]); }
@@ -2885,43 +2867,18 @@ const DRESS = {
     const gun = pivotAt(turret, new THREE.Vector3(0, gb.isEmpty() ? ring.y + 1.2 : (gb.min.y + gb.max.y) / 2, zCut), ...gunParts);
     const tip = new THREE.Object3D(); gun.add(tip);
     tip.position.copy(gun.worldToLocal(new THREE.Vector3(0, gb.isEmpty() ? ring.y + 1.2 : (gb.min.y + gb.max.y) / 2, zMax + 0.2)));
-    // tracks: the model's own links don't survive being made light enough, so each side gets a belt of steel links
-    // wrapped round the running gear (a loop from front to back, flat on the ground); its links scroll as it drives
-    const tracksNode = holder.getObjectByName('tracks'), tb = new THREE.Box3().setFromObject(tracksNode); tracksNode.visible = false;
-    const belts = [], W = 0.7, TH = 0.15, yb = tb.min.y + TH, yt = tb.max.y - TH, r = (yt - yb) / 2, zf = tb.max.z - r - TH, zr = tb.min.z + r + TH;
-    // the loop: along the bottom front→back, up round the back, along the top back→front, down round the front
-    const loop = []; const N = 14;
-    loop.push([zf, yb]); loop.push([zr, yb]);
-    for (let i = 1; i < N; i++) { const a = -Math.PI / 2 - Math.PI * i / N; loop.push([zr + Math.cos(a) * r, yb + r + Math.sin(a) * r]); }
-    loop.push([zr, yt]); loop.push([zf, yt]);
-    for (let i = 1; i < N; i++) { const a = Math.PI / 2 - Math.PI * i / N; loop.push([zf + Math.cos(a) * r, yb + r + Math.sin(a) * r]); }
-    loop.push([zf, yb]);
-    const trackTex = KV_TRACK_TEX();
-    for (const side of [-1, 1]) {
-      const xo = side > 0 ? tb.max.x : tb.min.x, xi = xo - side * W, pos = [], uv = [], idx = [];
-      let sAcc = 0; const ring = [];
-      for (let i = 0; i < loop.length; i++) {
-        const [z, y] = loop[i], [z0, y0] = loop[Math.max(0, i - 1)], [z1, y1] = loop[Math.min(loop.length - 1, i + 1)];
-        if (i) sAcc += Math.hypot(z - loop[i - 1][0], y - loop[i - 1][1]);
-        let tz = z1 - z0, ty = y1 - y0; const tl = Math.hypot(tz, ty) || 1; tz /= tl; ty /= tl;
-        const nz = ty, ny = -tz;                       // outward normal of a loop run this way round
-        ring.push({ z, y, nz, ny, s: sAcc * 0.6 });
-      }
-      const quad = (a, b2, c, d) => idx.push(a, b2, c, b2, d, c);
-      for (const [face, ox, k] of [['out', 1, 0], ['in', 0, 0]]) {
-        const base = pos.length / 3;
-        for (const q of ring) for (const x of [xo, xi]) { const off = face === 'out' ? TH : 0; pos.push(x, q.y + q.ny * off, q.z + q.nz * off); uv.push(x === xo ? 0 : 1, q.s); }
-        for (let i = 0; i < ring.length - 1; i++) { const a = base + i * 2; if (face === 'out') quad(a, a + 1, a + 2, a + 3); else quad(a, a + 2, a + 1, a + 3); }
-      }
-      for (const x of [xo, xi]) {                                       // the two edges of the belt
-        const base = pos.length / 3;
-        for (const q of ring) { pos.push(x, q.y, q.z, x, q.y + q.ny * TH, q.z + q.nz * TH); uv.push(0.06, q.s, 0.06, q.s); }
-        for (let i = 0; i < ring.length - 1; i++) { const a = base + i * 2; if ((x === xo) === (side > 0)) quad(a, a + 2, a + 1, a + 3); else quad(a, a + 1, a + 2, a + 3); }
-      }
-      const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g2.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g2.setIndex(idx); g2.computeVertexNormals();
-      const tex = trackTex.clone(); tex.needsUpdate = true;
-      const belt = new THREE.Mesh(g2, new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.35, side: THREE.DoubleSide }));
-      belt.castShadow = belt.receiveShadow = true; g.add(belt); belts.push(tex);
+    // tracks: the model's own links, gathered into one loop per side; each loop slides its links round (like the other tanks)
+    const tracksNode = holder.getObjectByName('tracks'), tm = []; tracksNode.traverse(o => { if (o.isMesh) tm.push(o); });
+    const sides = { L: [], R: [] }; let tmat = null;
+    for (const m of tm) { tmat = tmat || m.material; for (const [k2, part] of Object.entries(splitMesh(m, p => p.x > 0 ? 'L' : 'R'))) sides[k2].push(part); }
+    const trk = [];
+    for (const [sd, parts] of Object.entries(sides)) {
+      if (!parts.length) continue;
+      const geos = parts.map(p => { p.updateMatrixWorld(true); const g2 = floatGeo(p.geometry); g2.applyMatrix4(p.matrixWorld); for (const k2 of Object.keys(g2.attributes)) if (!['position', 'normal', 'uv'].includes(k2)) g2.deleteAttribute(k2); if (!g2.index) g2.setIndex(Array.from({ length: g2.attributes.position.count }, (_, i) => i)); return g2; });
+      const loop = new THREE.Mesh(mergeGeometries(geos), parts[0].material); loop.castShadow = loop.receiveShadow = true;
+      for (const p of parts) p.parent.remove(p);
+      g.add(loop); g.updateMatrixWorld(true);
+      try { const r = trackRig(loop); r.side = sd === 'L' ? 1 : -1; r.mat.userData.base = r.mat.userData.base || r.mat.color.clone(); v.mats.push(r.mat); trk.push(r); loop.userData.keep = true; } catch (e) { console.warn('kv2 track', e); }
     }
     // road wheels, return rollers, sprocket and idler: cut apart and each hung on its own axle
     const wheelsNode = holder.getObjectByName('wheels'), wm = []; wheelsNode.traverse(o => { if (o.isMesh) wm.push(o); });
@@ -2955,7 +2912,7 @@ const DRESS = {
       if (k2 === 'f' || !gr || gr.fixed || sz.y < 0.25) continue;                 // bits and pieces stay on the hull
       const p = pivotAt(g, new THREE.Vector3(bb.getCenter(_mv).x, gr.c.y, gr.c.z), ...list); p.userData.r = Math.max(0.15, sz.y / 2); wheels.push(p);
     }
-    Object.assign(v, { turret, gun, tip, barrel: gunParts[0] || null, wheels, tracks: belts, trk: null });
+    Object.assign(v, { turret, gun, tip, barrel: gunParts[0] || null, wheels, tracks: [], trk });
     mergeStatic(holder);
   },
   plane(v, col) {
@@ -4708,10 +4665,12 @@ function updateVis(v, dt) {
   if (v.type === 'tank') {
     v.vis.turret.rotation.y = rel;
     v.vis.gun.rotation.x = -(v.aimPitch - v.p * Math.cos(rel));
-    v.wheelA += v.speed * dt / 0.37;
-    for (const w of v.vis.wheels) w.rotation.x = v.wheelA * 0.37 / (w.userData.r || 0.37);
-    { const d = v.speed * dt * 0.6, cap = 0.4 / KV_LINKS; for (const t of v.vis.tracks) t.offset.y -= Math.sign(d) * Math.min(Math.abs(d), cap); }
-    if (v.vis.trk) for (const t of v.vis.trk) t.uOff.value = (v.wheelA * 0.37 * t.k) % t.L;
+    // each side runs at its own speed: driving speed, plus the turn (turning right on the spot: left side forward, right side back)
+    const yawRate = v._visH == null || dt <= 0 ? 0 : wrap(v.h - v._visH) / dt; v._visH = v.h;
+    const half = v.skin === 'kv2' ? 1.35 : 1.45, sL = v.speed - yawRate * half, sR = v.speed + yawRate * half;
+    v.wheelA += v.speed * dt / 0.37; v.trkL = (v.trkL || 0) + sL * dt; v.trkR = (v.trkR || 0) + sR * dt;
+    for (const w of v.vis.wheels) { const d = w.position.x > 0.2 ? v.trkL : w.position.x < -0.2 ? v.trkR : v.wheelA * 0.37; w.rotation.x = d / (w.userData.r || 0.37); }
+    if (v.vis.trk) for (const t of v.vis.trk) t.uOff.value = ((t.side > 0 ? v.trkL : t.side < 0 ? v.trkR : v.wheelA * 0.37) * t.k) % t.L;
   } else if (v.type === 'jeep') {
     v.vis.turret.rotation.y = rel;
     v.vis.gun.rotation.x = -v.aimPitch;
