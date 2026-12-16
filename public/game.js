@@ -2693,7 +2693,10 @@ function KV_TRACK_TEX() {
       c.fillStyle = '#4a463e'; c.fillRect(3, y + 2, 58, hh * 0.78);           // the plate
       c.fillStyle = '#6a6457'; c.fillRect(6, y + hh * 0.3, 52, hh * 0.22);     // the grouser
       c.fillStyle = '#1c1a17'; c.fillRect(0, y + hh * 0.84, 64, hh * 0.16);    // the gap and pin
-      c.fillStyle = '#7a7466'; c.fillRect(2, y + hh * 0.88, 4, 3); c.fillRect(58, y + hh * 0.88, 4, 3); }
+      c.fillStyle = '#7a7466'; c.fillRect(2, y + hh * 0.88, 4, 3); c.fillRect(58, y + hh * 0.88, 4, 3);
+      c.fillStyle = '#5a5447'; c.fillRect(0, y + 1, 8, hh * 0.72);             // the links' sides (the belt's edges sample this strip)
+      c.fillStyle = '#433f35'; c.fillRect(0, y + hh * 0.5, 8, hh * 0.1);
+      c.fillStyle = '#181613'; c.fillRect(0, y + hh * 0.76, 8, hh * 0.24); }
     _kvTrack = new THREE.CanvasTexture(cv); _kvTrack.wrapS = _kvTrack.wrapT = THREE.RepeatWrapping; _kvTrack.colorSpace = THREE.SRGBColorSpace; _kvTrack.anisotropy = 4;
   }
   return _kvTrack;
@@ -2885,7 +2888,7 @@ const DRESS = {
     // tracks: the model's own links don't survive being made light enough, so each side gets a belt of steel links
     // wrapped round the running gear (a loop from front to back, flat on the ground); its links scroll as it drives
     const tracksNode = holder.getObjectByName('tracks'), tb = new THREE.Box3().setFromObject(tracksNode); tracksNode.visible = false;
-    const belts = [], W = 0.7, TH = 0.09, yb = tb.min.y + TH, yt = tb.max.y - TH, r = (yt - yb) / 2, zf = tb.max.z - r - TH, zr = tb.min.z + r + TH;
+    const belts = [], W = 0.7, TH = 0.15, yb = tb.min.y + TH, yt = tb.max.y - TH, r = (yt - yb) / 2, zf = tb.max.z - r - TH, zr = tb.min.z + r + TH;
     // the loop: along the bottom front→back, up round the back, along the top back→front, down round the front
     const loop = []; const N = 14;
     loop.push([zf, yb]); loop.push([zr, yb]);
@@ -2912,7 +2915,7 @@ const DRESS = {
       }
       for (const x of [xo, xi]) {                                       // the two edges of the belt
         const base = pos.length / 3;
-        for (const q of ring) { pos.push(x, q.y, q.z, x, q.y + q.ny * TH, q.z + q.nz * TH); uv.push(0.02, q.s, 0.02, q.s); }
+        for (const q of ring) { pos.push(x, q.y, q.z, x, q.y + q.ny * TH, q.z + q.nz * TH); uv.push(0.06, q.s, 0.06, q.s); }
         for (let i = 0; i < ring.length - 1; i++) { const a = base + i * 2; if ((x === xo) === (side > 0)) quad(a, a + 2, a + 1, a + 3); else quad(a, a + 1, a + 2, a + 3); }
       }
       const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g2.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g2.setIndex(idx); g2.computeVertexNormals();
@@ -5600,8 +5603,8 @@ function driveGround(v, dt, frozen) {
   const steer = chatOpen ? 0 : (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
   const moto = v.type === 'moto';
   const crew = moto && v.gunner && v.gunner !== myId;          // a teammate mans the sidecar machine gun
-  const kv = v.skin === 'kv2';                                   // the KV-2 heavy tank: 60 km/h, slow turret, slow reload, 150 a shot
-  const maxF = kv ? 16.7 : tank ? 22.2 : 33.3, maxR = kv ? 6 : tank ? 8 : 10, acc = kv ? 4 : tank ? 6 : moto ? 13 : 11;   // 80 km/h tanks, 120 km/h jeeps and motorcycles
+  const kv = v.skin === 'kv2';                                   // the KV-2 heavy tank: 40 km/h, slow turret, slow reload, 150 a shot
+  const maxF = kv ? 11.1 : tank ? 22.2 : 33.3, maxR = kv ? 5 : tank ? 8 : 10, acc = kv ? 3.5 : tank ? 6 : moto ? 13 : 11;   // 80 km/h tanks, 120 km/h jeeps and motorcycles
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   if (!v.jumpAir) v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));   // in the air the wheels have nothing to push on
   let turn;
@@ -6450,7 +6453,7 @@ function autoSees(v, o) {
   return !h || (h.kind === 'veh' && h.v === o) || h.t > L - 3;
 }
 function autoPhysics(v, dt, thr, steer) {
-  const maxF = v.skin === 'kv2' ? 16.7 : 33.3, maxR = v.skin === 'kv2' ? 6 : 10, acc = v.skin === 'kv2' ? 4 : 11;
+  const maxF = v.skin === 'kv2' ? 11.1 : 33.3, maxR = v.skin === 'kv2' ? 5 : 10, acc = v.skin === 'kv2' ? 3.5 : 11;
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));
   const L = 3.0, maxD = 0.6 / (1 + Math.abs(v.speed) / 45);
@@ -6504,7 +6507,7 @@ function autoShoot(v, t, dt, range = AUTO_SEE) {
 // Ships: sail to the enemy coast, shell what they see, fire homing rocket salvos.
 // Aircraft keep out of enemy air defence (ПВО) range; the ПВО of the host shoots at bot aircraft too.
 const BOT_SEE = { tank: 560, jeep: 290, moto: 250 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
-const BOT_SPEED = { kv2: [16.7, 6, 4, 1.9], tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
+const BOT_SPEED = { kv2: [11.1, 5, 3.5, 1.9], tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
 const isAirborne = o => (o.type === 'plane' || o.type === 'drone') && o.air;
 // ── the bots' shared memory, per team: where they died and where the enemy shot from, what they have seen
 const botMem = [{ deaths: [], threats: [], seen: new Map(), lastDir: 0 }, { deaths: [], threats: [], seen: new Map(), lastDir: 0 }];
