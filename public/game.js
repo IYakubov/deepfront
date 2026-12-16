@@ -4492,7 +4492,7 @@ function xformBoxes(list, x, y, z, ry) {
 // squares inside the city; a wall of concrete T-wall slabs with watchtowers round it is the edge of the battlefield.
 // Drawing: the houses near the camera in full detail, the rest of the city as simple shapes.
 const RUINS_C = {
-  x0: -1479, x1: 1499, z0: -1019, z1: 999, BLOCK: 98, STREET: 22, WX: 1560, WZ: 1060, NEAR: 200,
+  x0: -1479, x1: 1499, z0: -1019, z1: 999, BLOCK: 98, STREET: 22, WX: 1560, WZ: 1060, NEAR: 130,
   SIZE: { '01': [7.54, 6.47, 6.61], '02': [6.68, 6.44, 8.96], '03': [5.18, 6.19, 7.71], '04': [5.4, 7.74, 7.45], '05': [7.97, 8.59, 6.29], '06': [5.35, 7.74, 7.45],
           '07': [8.55, 7.69, 6.07], '08': [5.08, 8.08, 7.38], '09': [6.01, 8.28, 7.88], '10': [6.21, 6.11, 8.53], '11': [5.08, 8.08, 7.38], '12': [6.65, 6.44, 8.96],
           '13': [6.22, 6.1, 8.45], '14': [7.99, 6.91, 7.54], '15': [8.53, 7.71, 6.07], '16': [5.21, 6.78, 7.9], '17': [6.01, 8.28, 7.88], '18': [7.72, 6.47, 6.85],
@@ -4554,17 +4554,17 @@ function ruinsBuild(group, boxes) {
   for (let bx = C.x0; bx + C.BLOCK <= C.x1 + 0.1; bx += P) for (let bz = C.z0; bz + C.BLOCK <= C.z1 + 0.1; bz += P) {
     const mid = Math.max(0, 1 - Math.hypot((bx + C.BLOCK / 2) / 1500, (bz + C.BLOCK / 2) / 1000) / 1.4);
     if (R() < 0.06) continue;                                                         // a flattened block: an open rubble field
-    for (let x = bx + 9; x < bx + C.BLOCK - 6; x += 15 + R() * 4) for (let z = bz + 9; z < bz + C.BLOCK - 6; z += 15 + R() * 4) {
+    for (let x = bx + 9; x < bx + C.BLOCK - 6; x += 18 + R() * 4) for (let z = bz + 9; z < bz + C.BLOCK - 6; z += 18 + R() * 4) {
       if (R() < 0.12 || ruinClear(x, z, 14)) continue;
       const k = Math.floor(R() * RUIN_NAMES.length), s = 1.9 + R() * 0.6, q = Math.floor(R() * 4), sz = size(k);
       const hx = (q % 2 ? sz[2] : sz[0]) * s / 2, hz = (q % 2 ? sz[0] : sz[2]) * s / 2;
       const px = Math.min(Math.max(x, bx + 1 + hx), bx + C.BLOCK - 1 - hx), pz = Math.min(Math.max(z, bz + 1 + hz), bz + C.BLOCK - 1 - hz);   // kept off the street
       const y = H(px, pz) - 0.6; let top = y + sz[1] * s * 0.9;
       placed[k].push([px, y, pz, q * Math.PI / 2, s]);
-      if (R() < 0.18 + mid * 0.35) {                                                  // a second house on top: a taller wreck
+      if (R() < 0.07 + mid * 0.16) {                                                  // a second house on top: a taller wreck
         const k2 = Math.floor(R() * RUIN_NAMES.length), y2 = y + sz[1] * s * 0.82, s2 = s * 0.97;
         placed[k2].push([px, y2, pz, (q + 1 + Math.floor(R() * 3)) * Math.PI / 2, s2]); top = y2 + size(k2)[1] * s2 * 0.9;
-        if (R() < mid * 0.45) { const k3 = Math.floor(R() * RUIN_NAMES.length), y3 = y2 + size(k2)[1] * s2 * 0.8, s3 = s * 0.95; placed[k3].push([px, y3, pz, Math.floor(R() * 4) * Math.PI / 2, s3]); top = y3 + size(k3)[1] * s3 * 0.85; }
+        if (false) { const k3 = Math.floor(R() * RUIN_NAMES.length), y3 = y2 + size(k2)[1] * s2 * 0.8, s3 = s * 0.95; placed[k3].push([px, y3, pz, Math.floor(R() * 4) * Math.PI / 2, s3]); top = y3 + size(k3)[1] * s3 * 0.85; }
       }
       boxes.push({ x: px, z: pz, hx: hx * 0.92, hz: hz * 0.92, y0: -5, y1: top });
       foot.push([px, pz, hx, hz]);
@@ -4620,7 +4620,13 @@ function ruinsModels(group) {
     RUIN_NAMES.forEach((nm, i) => {
       const list = C.placed[i], K = RUIN_KINDS[nm]; if (!list.length || !K) { C.hi.push([]); return; }
       C.hi.push(K.hi.map(p => { const im = new THREE.InstancedMesh(p.g, p.mat, list.length); im.count = 0; im.frustumCulled = false; im.castShadow = im.receiveShadow = true; group.add(im); return im; }));
-      for (const g of K.lo) { const im = new THREE.InstancedMesh(g, loMat, list.length); im.instanceMatrix.array.set(C.mats[i]); im.instanceMatrix.needsUpdate = true; im.castShadow = false; im.receiveShadow = true; group.add(im); C.lo.push(im); }
+      const tiles = new Map();                // far houses in 6 tiles per kind, so the ones out of view are not drawn
+      list.forEach((t, j) => { const k = Math.min(2, Math.floor((t[0] - C.x0) / ((C.x1 - C.x0) / 3))) * 2 + (t[2] > 0 ? 1 : 0); if (!tiles.has(k)) tiles.set(k, []); tiles.get(k).push(j); });
+      for (const js of tiles.values()) for (const g of K.lo) {
+        const im = new THREE.InstancedMesh(g, loMat, js.length);
+        js.forEach((j, n) => im.instanceMatrix.array.set(C.mats[i].subarray(j * 16, j * 16 + 16), n * 16));
+        im.instanceMatrix.needsUpdate = true; im.computeBoundingSphere(); im.castShadow = false; im.receiveShadow = true; group.add(im); C.lo.push(im);
+      }
     });
     C.at.set(1e9, 0, 1e9);
   };
