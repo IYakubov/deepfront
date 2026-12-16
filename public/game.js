@@ -51,7 +51,7 @@ const TYPE_ICON = { tank: '▣', jeep: '◆', plane: '✈', ship: '⛴', gunner:
 const TEAM_COL = [0x6f7d40, 0x3f6283];
 const TEAM_CSS = ['#a9b86a', '#7fa6c9'];
 // collision / hit boxes in local space [hx, y0, y1, hz]
-const HITBOX = { heli: [2.2, -1.9, 2.6, 7.0], tank: [1.7, 0, 2.7, 3.7], jeep: [1.35, 0.2, 2.6, 2.3], plane: [6.6, -1.2, 2.6, 9.5], ship: [3.2, -2, 10, 24], gunner: [1.7, 0, 2.2, 1.7], icbm: [2.05, 0, 4.3, 11], drone: [0.7, -0.35, 0.5, 0.7], soldier: [0.42, 0, 1.85, 0.42], moto: [1.05, 0, 1.7, 1.6], harley: [0.55, 0, 1.75, 1.2], b2: [17.5, -0.8, 2.2, 7.2], l9: [1.0, 0.15, 2.3, 2.6] };
+const HITBOX = { kv2: [1.66, 0, 3.3, 3.45], heli: [2.2, -1.9, 2.6, 7.0], tank: [1.7, 0, 2.7, 3.7], jeep: [1.35, 0.2, 2.6, 2.3], plane: [6.6, -1.2, 2.6, 9.5], ship: [3.2, -2, 10, 24], gunner: [1.7, 0, 2.2, 1.7], icbm: [2.05, 0, 4.3, 11], drone: [0.7, -0.35, 0.5, 0.7], soldier: [0.42, 0, 1.85, 0.42], moto: [1.05, 0, 1.7, 1.6], harley: [0.55, 0, 1.75, 1.2], b2: [17.5, -0.8, 2.2, 7.2], l9: [1.0, 0.15, 2.3, 2.6] };
 // damage per weapon against each vehicle type
 const DMG = {
   shell: { tank: 30, jeep: 50, plane: 45, ship: 24, gunner: 40, soldier: 60, moto: 45 },
@@ -63,7 +63,8 @@ const DMG = {
   fpv: { tank: 65, jeep: 90, plane: 90, ship: 45, gunner: 90, icbm: 90, drone: 90, soldier: 90, moto: 90 },
   bomb: { tank: 85, jeep: 90, plane: 90, ship: 90, gunner: 90, soldier: 90, moto: 90 },
   ak: { tank: 0, jeep: 2, plane: 3, ship: 0, gunner: 4, icbm: 1, drone: 8, soldier: 9, moto: 2 },
-  sg: { tank: 10, jeep: 35, plane: 10, ship: 10, gunner: 35, icbm: 10, drone: 90, soldier: 90, moto: 35 },   // the Harley's pump shotgun
+  sg: { tank: 10, jeep: 35, plane: 10, ship: 10, gunner: 35, icbm: 10, drone: 90, soldier: 90, moto: 35 },
+  kvshell: { tank: 150, jeep: 150, plane: 150, ship: 150, gunner: 150, icbm: 150, drone: 150, soldier: 150, moto: 150 },   // the KV-2's 152 mm howitzer: 150 off anything it hits   // the Harley's pump shotgun
   b2bomb: { tank: 30, jeep: 50, plane: 60, ship: 26, gunner: 40, soldier: 90, moto: 50, drone: 90, icbm: 30 },   // one Mk-82 of the B-2's stick of 16
   chain: { tank: 2, jeep: 7, plane: 8, ship: 2, gunner: 10, soldier: 20, moto: 8, drone: 8, icbm: 3 },        // the Apache's 30 mm chain gun
   hydra: { tank: 22, jeep: 40, plane: 35, ship: 18, gunner: 40, soldier: 60, moto: 40, drone: 40, icbm: 25 },   // Hydra 70 rocket, unguided
@@ -2325,7 +2326,7 @@ function whenModels(fn) { if (modelsDone) fn(); else modelWaiters.push(fn); }
 {
   const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
   const names = ['tank', 'jet', 'ship', 'jeep', 'drone', 'soldier', 'tree2', 'tank_lo', 'jet_lo', 'ship_lo', 'jeep_lo', 'drone_lo',
-    'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'shell', 'heli', 'heli_lo', 'dog', 'dino', 'goose'];
+    'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'shell', 'heli', 'heli_lo', 'dog', 'dino', 'goose', 'kv2'];
   let left = names.length;
   const prog = Object.fromEntries(names.map(n => [n, 0]));
   const showProg = () => { const k = Object.values(prog).reduce((a, b) => a + b, 0) / names.length; loadingUI(k * 0.9, 'ЗАГРУЗКА ' + Math.round(k * 90) + '%'); };
@@ -2356,7 +2357,7 @@ function loadingUI(k, text) {
 const _wsc = new THREE.Vector4();
 function warmup() {
   const tmp = new THREE.Group(); scene.add(tmp);
-  [['tank'], ['jeep'], ['plane'], ['ship'], ['gunner'], ['drone'], ['soldier'], ['moto'], ['plane', 'b2'], ['plane', 'heli'], ['jeep', 'l9'], ['moto', 'harley']].forEach(([t, skin], i) => {
+  [['tank'], ['jeep'], ['plane'], ['ship'], ['gunner'], ['drone'], ['soldier'], ['moto'], ['plane', 'b2'], ['plane', 'heli'], ['jeep', 'l9'], ['moto', 'harley'], ['tank', 'kv2']].forEach(([t, skin], i) => {
     const vis = buildVis(t, i % 2, 1); vis.skin = skin || null; addDetail(t, vis, TEAM_COL[i % 2]); if (t !== 'tank') compact(vis.g, visRefs(vis)); realism(vis.g); dressVis(t, vis, TEAM_COL[i % 2]);
     vis.g.position.set(camera.position.x + (i - 6) * 30, 0, camera.position.z - 200); tmp.add(vis.g);
   });
@@ -2756,7 +2757,7 @@ function dressVis(type, vis, color) {
   let key = vis.skin && DRESS[vis.skin] && MODELS[vis.skin] ? vis.skin : type;
   if (MAP_ID === 'mars' && !vis.skin && type === 'plane' && MODELS.sdrone) key = 'splane';       // Mars: spaceships and space drones
   if (MAP_ID === 'mars' && type === 'drone' && MODELS.sship) key = 'sdrone';
-  const name = { tank: 'tank', plane: 'jet', ship: 'ship', jeep: 'jeep', icbm: 'topol', drone: 'drone', gunner: 'soldier', soldier: 'soldier', moto: 'moto', l9: 'l9', harley: 'harley', b2: 'b2', heli: 'heli', splane: 'sdrone', sdrone: 'sship' }[key];
+  const name = { tank: 'tank', plane: 'jet', ship: 'ship', jeep: 'jeep', icbm: 'topol', drone: 'drone', gunner: 'soldier', soldier: 'soldier', moto: 'moto', l9: 'l9', harley: 'harley', b2: 'b2', heli: 'heli', kv2: 'kv2', splane: 'sdrone', sdrone: 'sship' }[key];
   if (!MODELS[name]) return;
   atOrigin(vis.g, () => { DRESS[key](vis, color); if (MAP_ID === 'mars') marsHelmets(vis); bakeLo(vis); });
   vis.model = true;
@@ -2845,6 +2846,32 @@ const DRESS = {
     Object.assign(v, { turret, gun, tip, barrel: cannon, wheels, tracks: [], trk });
     mergeStatic(model);
     if (MODELS.tank_lo) { const lo = MODELS.tank_lo.clone(true); lo.scale.setScalar(S); lo.position.copy(model.position); lo.visible = false; addLod(v, g, [model, turret, ...wheels], lo, col, 0.42, [gun, turret]); }
+  },
+  kv2(v, col) {
+    // KV-2 (1940): hull, tracks and wheels fixed; the tall box turret with its 152 mm howitzer turns; the barrel lifts
+    const g = v.g; hideProc(g);
+    const holder = fitModel('kv2', { len: 6.95, y: -0.05 }); g.add(holder); g.updateMatrixWorld(true);
+    v.mats = ownMats(holder, col, 0.3); for (const m of v.mats) { m.metalness = 0.12; m.roughness = 0.8; if (m.color) m.color.multiplyScalar(2.3); }
+    const tNode = holder.getObjectByName('turret'), tMesh = []; tNode.traverse(o => { if (o.isMesh) tMesh.push(o); });
+    // the turret's ring: the middle of its lowest vertices
+    const P = new THREE.Vector3(), all = [];
+    for (const m of tMesh) { const p = m.geometry.attributes.position; m.updateMatrixWorld(true); for (let i = 0; i < p.count; i += 3) all.push(P.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld).clone()); }
+    let y0 = Infinity, zMax = -Infinity, y1 = -Infinity; for (const q of all) { y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); zMax = Math.max(zMax, q.z); }
+    const base = all.filter(q => q.y < y0 + (y1 - y0) * 0.06), ring = new THREE.Vector3();
+    for (const q of base) ring.add(q); ring.multiplyScalar(1 / Math.max(1, base.length)); ring.y = y0;
+    const turret = pivotAt(g, ring, tNode);
+    // the howitzer barrel: what sticks out ahead of the turret's front face
+    const zCut = zMax - 1.25, gunParts = [];
+    for (const m of tMesh) { const parts = splitMesh(m, p => p.z > zCut ? 'gun' : 'body'); if (parts.gun) gunParts.push(parts.gun); }
+    const gb = new THREE.Box3(); for (const p of gunParts) gb.expandByObject(p);
+    const gun = pivotAt(turret, new THREE.Vector3(0, gb.isEmpty() ? ring.y + 1.2 : (gb.min.y + gb.max.y) / 2, zCut), ...gunParts);
+    const tip = new THREE.Object3D(); gun.add(tip);
+    tip.position.copy(gun.worldToLocal(new THREE.Vector3(0, gb.isEmpty() ? ring.y + 1.2 : (gb.min.y + gb.max.y) / 2, zMax + 0.2)));
+    // tracks slide like the other tanks' (if the mesh allows it)
+    const trk = []; const tracks = holder.getObjectByName('tracks');
+    if (tracks) tracks.traverse(o => { if (o.isMesh) { try { const r = trackRig(o); r.mat.userData.base = r.mat.userData.base || r.mat.color.clone(); v.mats.push(r.mat); trk.push(r); o.userData.keep = true; } catch (e) {} } });
+    Object.assign(v, { turret, gun, tip, barrel: gunParts[0] || null, wheels: [], tracks: [], trk });
+    mergeStatic(holder);
   },
   plane(v, col) {
     const g = v.g;
@@ -3332,8 +3359,8 @@ whenModels(() => {
     geo.translate(-c.x, -c.y, -c.z); geo.scale(s, s, s); geo.rotateX(Math.PI / 2);
     return geo;
   };
-  SPEC.shell.geo = mk(1.3); SPEC.navshell.geo = mk(1.8);
-  SPEC.shell.mat = SPEC.navshell.mat = mesh.material;
+  SPEC.shell.geo = mk(1.3); SPEC.navshell.geo = mk(1.8); SPEC.kvshell.geo = mk(1.9);
+  SPEC.shell.mat = SPEC.navshell.mat = SPEC.kvshell.mat = mesh.material;
 });
 // a stick: 16 bombs a few metres apart, alternating left and right bay
 function b2Stick(v, dt) {
@@ -4877,7 +4904,8 @@ const icbmMat = new THREE.MeshStandardMaterial({ color: 0x5d6648, roughness: .5,
 const ICBM_T = 25, ICBM_R = 50;
 let GRAV = 9.8;                       // set per map: Mars pulls with 3.7
 const SPEC = {
-  shell: { speed: 330, grav: 0, life: 6, geo: shellGeo, mat: shellMat, boom: 1.0 },       // tank and ship shells fly dead straight to the aim
+  shell: { speed: 330, grav: 0, life: 6, geo: shellGeo, mat: shellMat, boom: 1.0 },
+  kvshell: { speed: 300, grav: 0, life: 6, geo: shellGeo, mat: shellMat, boom: 1.7 },      // the KV-2: a bigger, slower 152 mm shell       // tank and ship shells fly dead straight to the aim
   navshell: { speed: 300, grav: 0, life: 8, geo: shellGeo, mat: shellMat, boom: 1.1 },
   mg: { speed: 650, grav: 0.3, life: 1.6, geo: bulletGeo, mat: tracerMat, len: 4 },
   ak: { speed: 715, grav: 0.3, life: 1.3, geo: bulletGeo, mat: tracerMat, len: 3 },
@@ -5016,7 +5044,7 @@ socket.on('shot', (pid, s) => {
   if (s.k === 'icbm') { centerMsg('РАКЕТНЫЙ УДАР!', 'цель отмечена на карте · ' + ICBM_T + ' с до удара', 4000, '#ff5a46'); audio.play('missile_alert', 0.9); setTimeout(() => audio.play('missile_alert', 0.9), 2300); audio.at('shoot', o, 2, 0.4, 3000); return; }
   if (s.k === 'mg' || s.k === 'cannon' || s.k === 'ak') { if (Math.random() < 0.5) audio.at('shoot', o, 0.25, s.k === 'mg' ? 1.9 : s.k === 'ak' ? 2.2 : 2.4, 700); }
   else if (s.k === 'sg') { audio.at('shotgun', o, 1.0, 1, 1200); particles.muzzle(o, vel.clone().normalize()); const sv = vehicles.get(s.vid); if (sv) sv.spinT = 0; }
-  else if (s.k === 'shell' || s.k === 'navshell') { audio.at(gunSound(), o, 1.1, s.k === 'navshell' ? 0.85 : 1, 1800); particles.muzzle(o, vel.clone().normalize()); }
+  else if (s.k === 'shell' || s.k === 'navshell' || s.k === 'kvshell') { audio.at(gunSound(), o, s.k === 'kvshell' ? 1.3 : 1.1, s.k === 'navshell' ? 0.85 : s.k === 'kvshell' ? 0.72 : 1, 1800); particles.muzzle(o, vel.clone().normalize()); }
   else { audio.at('shoot', o, 1, s.k.includes('rocket') ? 0.6 : 0.8); particles.muzzle(o, vel.clone().normalize()); }
 });
 function icbmImpact(s) {
@@ -5482,7 +5510,8 @@ function driveGround(v, dt, frozen) {
   const steer = chatOpen ? 0 : (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
   const moto = v.type === 'moto';
   const crew = moto && v.gunner && v.gunner !== myId;          // a teammate mans the sidecar machine gun
-  const maxF = tank ? 22.2 : 33.3, maxR = tank ? 8 : 10, acc = tank ? 6 : moto ? 13 : 11;   // 80 km/h tanks, 120 km/h jeeps and motorcycles
+  const kv = v.skin === 'kv2';                                   // the KV-2 heavy tank: 60 km/h, slow turret, slow reload, 150 a shot
+  const maxF = kv ? 16.7 : tank ? 22.2 : 33.3, maxR = kv ? 6 : tank ? 8 : 10, acc = kv ? 4 : tank ? 6 : moto ? 13 : 11;   // 80 km/h tanks, 120 km/h jeeps and motorcycles
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   if (!v.jumpAir) v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));   // in the air the wheels have nothing to push on
   let turn;
@@ -5514,7 +5543,7 @@ function driveGround(v, dt, frozen) {
   if (crew) { audio.engine('moto', Math.abs(thr), Math.abs(v.speed) / maxF); return; }
   const tp = _v3.set(v.pos.x, v.pos.y + (tank ? 2.4 : moto ? 1.3 : 2.3), v.pos.z);
   const want = Math.atan2(aimPt.x - tp.x, aimPt.z - tp.z);
-  const rate = tank ? 0.9 : 3.5;
+  const rate = kv ? 0.45 : tank ? 0.9 : 3.5;
   v.aimYaw = wrap(v.aimYaw + Math.max(-rate * dt, Math.min(rate * dt, wrap(want - v.aimYaw))));
   if (tank) { v.vis.g.updateMatrixWorld(true); v.vis.tip.getWorldPosition(tp); }   // the shell starts at the muzzle
   const dist = Math.hypot(aimPt.x - tp.x, aimPt.z - tp.z), dy = aimTargetY() - tp.y;
@@ -5537,13 +5566,13 @@ function driveGround(v, dt, frozen) {
     }
     gunMarker = mp;
     if (mouseFire && reload <= 0 && !chatOpen) {
-      reload = 4;
+      reload = kv ? 8 : 4;
       v.vis.g.updateMatrixWorld(true);
       const o = v.vis.tip.getWorldPosition(new THREE.Vector3());
       const dir = fwd(v.aimYaw, v.aimPitch, new THREE.Vector3());
-      fireShot('shell', o, dir);
-      particles.muzzle(o, dir); audio.play(gunSound(), 1.0); shake = Math.max(shake, 0.45);
-      v.speed -= 0.8;
+      fireShot(kv ? 'kvshell' : 'shell', o, dir);
+      particles.muzzle(o, dir); audio.play(gunSound(), 1.0); shake = Math.max(shake, kv ? 0.8 : 0.45);
+      v.speed -= kv ? 1.6 : 0.8;
     }
   } else if (harley) {
     // pump shotgun: one blast, then he spins it round his hand to cock it and aims again
@@ -6091,7 +6120,7 @@ function canSee(from, o) {
 socket.on('lockwarn', () => { lockWarnUntil = performance.now() + 1400; });
 // «Каньон» has no mountains round the edge: an invisible wall keeps everything in. Planes and helicopters are turned
 // back (no crash), machines on the ground just stop. Returns true near the wall (for the warning)
-const ZONE = { X: MAP_X - 30, Z: MAP_Z - 30, WARN: 160 };
+const ZONE = { X: MAP_X + 1160, Z: MAP_Z + 1160, WARN: 160 };   // the warning about 1 km out past the battle zone, the wall 160 m further
 function zoneWall(v) {
   if (MAP_ID !== 'canyon' || !v || !v.alive) return false;
   const ax = Math.abs(v.pos.x), az = Math.abs(v.pos.z), air = v.type === 'plane' || v.type === 'drone';
@@ -6330,7 +6359,7 @@ function autoSees(v, o) {
   return !h || (h.kind === 'veh' && h.v === o) || h.t > L - 3;
 }
 function autoPhysics(v, dt, thr, steer) {
-  const maxF = 33.3, maxR = 10, acc = 11;
+  const maxF = v.skin === 'kv2' ? 16.7 : 33.3, maxR = v.skin === 'kv2' ? 6 : 10, acc = v.skin === 'kv2' ? 4 : 11;
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));
   const L = 3.0, maxD = 0.6 / (1 + Math.abs(v.speed) / 45);
@@ -6383,7 +6412,7 @@ function autoShoot(v, t, dt, range = AUTO_SEE) {
 // Ships: sail to the enemy coast, shell what they see, fire homing rocket salvos.
 // Aircraft keep out of enemy air defence (ПВО) range; the ПВО of the host shoots at bot aircraft too.
 const BOT_SEE = { tank: 560, jeep: 290, moto: 250 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
-const BOT_SPEED = { tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
+const BOT_SPEED = { kv2: [16.7, 6, 4, 1.9], tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
 const isAirborne = o => (o.type === 'plane' || o.type === 'drone') && o.air;
 // ── the bots' shared memory, per team: where they died and where the enemy shot from, what they have seen
 const botMem = [{ deaths: [], threats: [], seen: new Map(), lastDir: 0 }, { deaths: [], threats: [], seen: new Map(), lastDir: 0 }];
@@ -6550,7 +6579,7 @@ function botDrive(v, dt) {
 }
 function botSend(v, dt, every) { v.ai.sendT = (v.ai.sendT || 0) - dt; if (v.ai.sendT <= 0) { v.ai.sendT = every; socket.emit('ast', v.vid, stateOf(v)); } }
 function botPhysics(v, dt, thr, steer) {
-  const [maxF, maxR, acc, rad] = BOT_SPEED[v.type] || BOT_SPEED.jeep;
+  const [maxF, maxR, acc, rad] = BOT_SPEED[v.skin] || BOT_SPEED[v.type] || BOT_SPEED.jeep;
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));
   let turn;
@@ -6580,16 +6609,17 @@ function botTankGun(v, t, dt) {
   const dist = o.distanceTo(t.pos), lead = dist / SPEC.shell.speed;
   const ax = t.pos.x + Math.sin(t.h) * (t.speed || 0) * lead, az = t.pos.z + Math.cos(t.h) * (t.speed || 0) * lead;
   const want = Math.atan2(ax - o.x, az - o.z), wantP = Math.atan2(t.pos.y + 1.2 - o.y, Math.hypot(ax - o.x, az - o.z));
-  v.aimYaw = wrap(v.aimYaw + Math.max(-0.9 * dt, Math.min(0.9 * dt, wrap(want - v.aimYaw))));
+  const kv = v.skin === 'kv2', tr = kv ? 0.45 : 0.9;
+  v.aimYaw = wrap(v.aimYaw + Math.max(-tr * dt, Math.min(tr * dt, wrap(want - v.aimYaw))));
   v.aimPitch += (Math.max(-0.15, Math.min(0.6, wantP)) - v.aimPitch) * Math.min(1, dt * 4);
   ai.reload -= dt; ai.losT += dt;
   if (ai.losT > 0.5) { ai.losT = 0; ai.los = autoSees(v, t); if (!ai.los) ai.blindT = (ai.blindT || 0) + 0.5; else ai.blindT = 0; if (ai.blindT > 5) { ai.target = null; return; } }
   if (ai.reload > 0 || !ai.los || Math.abs(wrap(want - v.aimYaw)) > 0.025 || Math.abs(v.speed) > 4 || wantP > 0.62) return;
-  ai.reload = 4 + Math.random() * 1.5;
+  ai.reload = (kv ? 8 : 4) + Math.random() * 1.5;
   const miss = Math.min(0.03, dist / 12000);
   const dir = fwd(v.aimYaw + (Math.random() - .5) * miss, v.aimPitch + (Math.random() - .5) * miss, new THREE.Vector3());
-  fireShot('shell', o.clone(), dir, { owner: v.vid });
-  particles.muzzle(o, dir); audio.at(gunSound(), o, 1.0, 1, 1400);
+  fireShot(kv ? 'kvshell' : 'shell', o.clone(), dir, { owner: v.vid });
+  particles.muzzle(o, dir); audio.at(gunSound(), o, 1.0, kv ? 0.72 : 1, 1400);
 }
 // machine-gun nest: turns and fires at whatever enemy comes in reach, aircraft first
 function botGunner(v, dt) {
@@ -7482,8 +7512,8 @@ function updateCmd(dt) {
   } else { tip.style.display = 'none'; canvas.style.cursor = cmdDrag ? 'grabbing' : 'default'; }
 }
 const myTeam = () => { const p = me(); return p ? p.team : 0; };
-const typeName = v => v.skin === 'heli' ? 'AH-64 Апач' : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type];
-const vName = v => v.skin === 'heli' ? 'Апач ' + v.n : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type] + ' ' + v.n;
+const typeName = v => v.skin === 'kv2' ? 'КВ-2' : v.skin === 'heli' ? 'AH-64 Апач' : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type];
+const vName = v => v.skin === 'kv2' ? 'КВ-2 №' + v.n : v.skin === 'heli' ? 'Апач ' + v.n : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type] + ' ' + v.n;
 // can I get in? (a motorcycle also has the gunner's seat in its sidecar)
 const seatFree = v => !v.driver || v.driver === myId || (v.type === 'moto' && v.skin !== 'harley' && (!v.gunner || v.gunner === myId));
 function requestEnter(vid) {
@@ -7716,7 +7746,7 @@ function drawHud(now, dt) {
     if (p) {
       const col = onEnemy ? '#ff5a46' : light ? '#f3f1e8' : ready ? '#9bdc6a' : '#e3a53c';
       if (v.type === 'tank') {
-        const tk = Math.max(0, Math.min(1, 1 - reload / 4));
+        const tk = Math.max(0, Math.min(1, 1 - reload / (v.skin === 'kv2' ? 8 : 4)));
         const rcol = onEnemy ? '#ff5a46' : ready ? '#5fe07a' : '#e3a53c';
         tankReticle(c, p[0], p[1], tk, rcol, sniper, Math.round(dist) + ' м');
       } else ring(c, p[0], p[1], light ? 9 : 14, col);
@@ -7877,7 +7907,7 @@ function updateBottom() {
   const set = (i, l, val) => { $('g' + i + 'l').textContent = l; $('g' + i).textContent = val; };
   const bar = (i, l, frac, col) => { $('g' + i + 'l').textContent = l; $('g' + i).style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + '%'; $('g' + i).style.background = col; };
   set(1, 'КМ/Ч', Math.round(Math.abs(v.speed) * 3.6));
-  if (v.type === 'tank') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУШКА', 1 - reload / 4, reload > 0 ? '#e3a53c' : '#9bdc6a'); bar(4, 'БРОНЯ', k, '#9aa39a'); set(5, 'SHIFT / ПКМ', sniper ? 'ОБЗОР' : 'ПРИЦЕЛ'); }
+  if (v.type === 'tank') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, v.skin === 'kv2' ? 'ГАУБИЦА' : 'ПУШКА', 1 - reload / (v.skin === 'kv2' ? 8 : 4), reload > 0 ? '#e3a53c' : '#9bdc6a'); bar(4, 'БРОНЯ', k, '#9aa39a'); set(5, 'SHIFT / ПКМ', sniper ? 'ОБЗОР' : 'ПРИЦЕЛ'); }
   else if (v.skin === 'harley') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ДРОБОВИК', reload > 0 ? 1 - reload / HARLEY.RELOAD : 1, reload > 0 ? '#e0b050' : '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'ЭКИПАЖ', 'ВЫ САМИ'); }
   else if (v.type === 'moto') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУЛЕМЁТ', 1, '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, mySeat ? 'ВОДИТЕЛЬ' : 'СТРЕЛОК', mySeat ? (v.driver ? nameOf(v.driver) : '—') : (v.gunner && v.gunner !== myId ? nameOf(v.gunner) : 'ВЫ САМИ')); }
   else if (v.type === 'jeep') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУЛЕМЁТ', 1, '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'КЛИК', 'ОГОНЬ'); }

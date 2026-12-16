@@ -38,7 +38,8 @@ const REPAIRABLE = new Set(['tank', 'jeep', 'plane', 'moto']);
 // base layout for team 0 (west); team 1 is mirrored in x
 const LAYOUT = [
   ['tank', -1110, -10, Math.PI / 2], ['tank', -1110, 25, Math.PI / 2], ['tank', -1110, 60, Math.PI / 2],
-  ['tank', -1070, 5, Math.PI / 2], ['tank', -1070, 45, Math.PI / 2],
+  ['tank', -1070, 5, Math.PI / 2],
+  ['tank', -1070, 45, Math.PI / 2, 'kv2'], ['tank', -1030, 25, Math.PI / 2, 'kv2'],   // two KV-2 heavy tanks: slow, but 150 a shot
   ['jeep', -1170, 150, Math.PI / 2], ['jeep', -1150, 165, Math.PI / 2], ['jeep', -1130, 180, Math.PI / 2],
   ['jeep', -1110, 200, Math.PI / 2, 'l9'],              // Li Auto L9 with a roof machine gun
   // aircraft on the three arms of the E-shaped apron south of the runway, noses towards the runway
@@ -95,7 +96,7 @@ function makeVehicles(map) {
       const isle = map === 'ice' || map === 'storm';
       // blue mirrors red in x; on the island maps its airfield is also mirrored in z (planes then face the other way)
       const sp = team === 0 ? { x, z, yaw } : { x: -x, z: isle ? iceBlueSpot(type, x, z, skin) : z, yaw: isle && type === 'plane' && skin !== 'heli' ? Math.PI + yaw : -yaw };
-      vs.push({ vid: `${team}${skin === 'harley' ? 'h' : skin === 'b2' ? 'b' : skin === 'heli' ? 'c' : skin ? 'l' : PFX[type] || type[0]}${count[ck]}`, team, type, skin: skin || null, n: count[ck], hp: SKIN_HP[skin] || HP[type], max: SKIN_HP[skin] || HP[type], alive: true, driver: null, ammo: type === 'icbm' ? 2 : 0, spent: false, spawn: sp, st: null, respawnAt: 0, lastHitBy: null, lastHitAt: 0 });
+      vs.push({ vid: `${team}${skin === 'harley' ? 'h' : skin === 'b2' ? 'b' : skin === 'heli' ? 'c' : skin === 'kv2' ? 'k' : skin ? 'l' : PFX[type] || type[0]}${count[ck]}`, team, type, skin: skin || null, n: count[ck], hp: SKIN_HP[skin] || HP[type], max: SKIN_HP[skin] || HP[type], alive: true, driver: null, ammo: type === 'icbm' ? 2 : 0, spent: false, spawn: sp, st: null, respawnAt: 0, lastHitBy: null, lastHitAt: 0 });
     }
   }
   return vs;
@@ -492,7 +493,7 @@ io.on('connection', socket => {
     p.hits = (p.hits || []).filter(t => now - t < 1000);
     if (p.hits.length >= 18) return;
     p.hits.push(now);
-    const dmg = Math.max(1, Math.min(h.k === 'icbm' ? 300 : 95, Math.round(Number(h.dmg) || 0)));
+    const dmg = Math.max(1, Math.min(h.k === 'icbm' ? 300 : h.k === 'kvshell' ? 150 : 95, Math.round(Number(h.dmg) || 0)));
     const pt = Array.isArray(h.pt) ? h.pt.slice(0, 3).map(Number) : null;
     damage(room, v, dmg, p.id, pt, String(h.k || '').slice(0, 8));
   });
