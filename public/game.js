@@ -5586,6 +5586,14 @@ function marsJump(v, gf, dt) {
   v.pos.y = restY(gf, v.p, v.r);
   v.vy = dt > 0 ? (v.vy || 0) * 0.5 + ((v.pos.y - prev) / dt) * 0.5 : 0;       // how fast the slope carries us up
 }
+// the KV-2's turret isn't stabilised: when the hull turns, the turret is carried round with it; its own slow
+// traverse towards the aim comes on top of that
+function kvCarry(v) {
+  if (v.skin !== 'kv2') return;
+  const d = v._lastH == null ? 0 : wrap(v.h - v._lastH);
+  if (Math.abs(d) < 0.5) v.aimYaw = wrap(v.aimYaw + d);          // (a big jump is a fresh start, not a turn)
+  v._lastH = v.h;
+}
 function driveGround(v, dt, frozen) {
   const tank = v.type === 'tank';
   const thr = chatOpen ? 0 : (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -5625,6 +5633,7 @@ function driveGround(v, dt, frozen) {
   if (crew) { audio.engine('moto', Math.abs(thr), Math.abs(v.speed) / maxF); return; }
   const tp = _v3.set(v.pos.x, v.pos.y + (tank ? 2.4 : moto ? 1.3 : 2.3), v.pos.z);
   const want = Math.atan2(aimPt.x - tp.x, aimPt.z - tp.z);
+  kvCarry(v);                                                    // the KV-2's turret turns with its hull, then slowly on its own
   const rate = kv ? 0.25 : tank ? 0.9 : 3.5;
   v.aimYaw = wrap(v.aimYaw + Math.max(-rate * dt, Math.min(rate * dt, wrap(want - v.aimYaw))));
   if (tank) { v.vis.g.updateMatrixWorld(true); v.vis.tip.getWorldPosition(tp); }   // the shell starts at the muzzle
@@ -6459,6 +6468,7 @@ function autoPhysics(v, dt, thr, steer) {
   v.p += (gf.p - v.p) * Math.min(1, dt * 8); v.r += (gf.r - v.r) * Math.min(1, dt * 8);
   v.pos.y = restY(gf, v.p, v.r);
   v.tpos.copy(v.pos); v.th = v.h;
+  kvCarry(v);
 }
 function autoShoot(v, t, dt, range = AUTO_SEE) {
   const ai = v.ai, tp = _v3.set(v.pos.x, v.pos.y + 2.2, v.pos.z);
@@ -6682,6 +6692,7 @@ function botPhysics(v, dt, thr, steer) {
   v.p += (gf.p - v.p) * Math.min(1, dt * 8); v.r += (gf.r - v.r) * Math.min(1, dt * 8);
   v.pos.y = restY(gf, v.p, v.r);
   v.tpos.copy(v.pos); v.th = v.h;
+  kvCarry(v);
 }
 // the tank's gun: turn the turret onto the target (leading it), settle, fire; a shell every ~4–5 s
 function botTankGun(v, t, dt) {
