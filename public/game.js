@@ -5562,8 +5562,8 @@ function driveGround(v, dt, frozen) {
   const steer = chatOpen ? 0 : (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
   const moto = v.type === 'moto';
   const crew = moto && v.gunner && v.gunner !== myId;          // a teammate mans the sidecar machine gun
-  const kv = v.skin === 'kv2';                                   // the KV-2 heavy tank: 40 km/h, slow turret, slow reload, 150 a shot
-  const maxF = kv ? 11.1 : tank ? 22.2 : 33.3, maxR = kv ? 5 : tank ? 8 : 10, acc = kv ? 3.5 : tank ? 6 : moto ? 13 : 11;   // 80 km/h tanks, 120 km/h jeeps and motorcycles
+  const kv = v.skin === 'kv2';                                   // the KV-2 heavy tank: 1 km/h, slow turret, slow reload, 150 a shot
+  const maxF = kv ? 0.28 : tank ? 22.2 : 33.3, maxR = kv ? 0.2 : tank ? 8 : 10, acc = kv ? 0.5 : tank ? 6 : moto ? 13 : 11;   // 80 km/h tanks, 120 km/h jeeps and motorcycles
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   if (!v.jumpAir) v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));   // in the air the wheels have nothing to push on
   let turn;
@@ -6412,7 +6412,7 @@ function autoSees(v, o) {
   return !h || (h.kind === 'veh' && h.v === o) || h.t > L - 3;
 }
 function autoPhysics(v, dt, thr, steer) {
-  const maxF = v.skin === 'kv2' ? 11.1 : 33.3, maxR = v.skin === 'kv2' ? 5 : 10, acc = v.skin === 'kv2' ? 3.5 : 11;
+  const maxF = v.skin === 'kv2' ? 0.28 : 33.3, maxR = v.skin === 'kv2' ? 0.2 : 10, acc = v.skin === 'kv2' ? 0.5 : 11;
   const target = thr > 0 ? maxF : thr < 0 ? -maxR : 0;
   v.speed += Math.max(-acc * 1.5 * dt, Math.min(acc * dt, target - v.speed));
   const L = 3.0, maxD = 0.6 / (1 + Math.abs(v.speed) / 45);
@@ -6466,7 +6466,7 @@ function autoShoot(v, t, dt, range = AUTO_SEE) {
 // Ships: sail to the enemy coast, shell what they see, fire homing rocket salvos.
 // Aircraft keep out of enemy air defence (ПВО) range; the ПВО of the host shoots at bot aircraft too.
 const BOT_SEE = { tank: 560, jeep: 290, moto: 250 }, BOT_STOP = { tank: 170, jeep: 70, moto: 55 };
-const BOT_SPEED = { kv2: [11.1, 5, 3.5, 1.9], tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
+const BOT_SPEED = { kv2: [0.28, 0.2, 0.5, 1.9], tank: [22.2, 8, 6, 1.9], jeep: [33.3, 10, 11, 1.4], moto: [33.3, 10, 13, 0.9] };   // forward, reverse, accel, radius
 const isAirborne = o => (o.type === 'plane' || o.type === 'drone') && o.air;
 // ── the bots' shared memory, per team: where they died and where the enemy shot from, what they have seen
 const botMem = [{ deaths: [], threats: [], seen: new Map(), lastDir: 0 }, { deaths: [], threats: [], seen: new Map(), lastDir: 0 }];
