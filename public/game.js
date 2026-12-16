@@ -2684,16 +2684,16 @@ function prepModels() {
 // Per vertex we store where it sits along the loop (s) and how far outside the loop's line it is (d).
 const TRK_K = 128;
 // a strip of steel track links (the KV-2's belts): dark plates, a raised grouser across each, pins at the joints
-let _kvTrack = null;
+let _kvTrack = null; const KV_LINKS = 6;     // links per texture repeat (a repeat is 1.67 m of track: a link about 28 cm)
 function KV_TRACK_TEX() {
   if (!_kvTrack) {
     const cv = document.createElement('canvas'); cv.width = 64; cv.height = 256; const c = cv.getContext('2d');
     c.fillStyle = '#2f2c27'; c.fillRect(0, 0, 64, 256);
-    for (let i = 0; i < 10; i++) { const y = i * 25.6;
-      c.fillStyle = '#4a463e'; c.fillRect(3, y + 2, 58, 20);                 // the plate
-      c.fillStyle = '#625d52'; c.fillRect(6, y + 9, 52, 6);                  // the grouser
-      c.fillStyle = '#1c1a17'; c.fillRect(0, y + 22, 64, 3.6);               // the gap and pin
-      c.fillStyle = '#7a7466'; c.fillRect(2, y + 23, 4, 2); c.fillRect(58, y + 23, 4, 2); }
+    for (let i = 0; i < KV_LINKS; i++) { const y = i * 256 / KV_LINKS, hh = 256 / KV_LINKS;
+      c.fillStyle = '#4a463e'; c.fillRect(3, y + 2, 58, hh * 0.78);           // the plate
+      c.fillStyle = '#6a6457'; c.fillRect(6, y + hh * 0.3, 52, hh * 0.22);     // the grouser
+      c.fillStyle = '#1c1a17'; c.fillRect(0, y + hh * 0.84, 64, hh * 0.16);    // the gap and pin
+      c.fillStyle = '#7a7466'; c.fillRect(2, y + hh * 0.88, 4, 3); c.fillRect(58, y + hh * 0.88, 4, 3); }
     _kvTrack = new THREE.CanvasTexture(cv); _kvTrack.wrapS = _kvTrack.wrapT = THREE.RepeatWrapping; _kvTrack.colorSpace = THREE.SRGBColorSpace; _kvTrack.anisotropy = 4;
   }
   return _kvTrack;
@@ -4707,7 +4707,7 @@ function updateVis(v, dt) {
     v.vis.gun.rotation.x = -(v.aimPitch - v.p * Math.cos(rel));
     v.wheelA += v.speed * dt / 0.37;
     for (const w of v.vis.wheels) w.rotation.x = v.wheelA * 0.37 / (w.userData.r || 0.37);
-    for (const t of v.vis.tracks) t.offset.y -= v.speed * dt * 0.6;
+    { const d = v.speed * dt * 0.6, cap = 0.4 / KV_LINKS; for (const t of v.vis.tracks) t.offset.y -= Math.sign(d) * Math.min(Math.abs(d), cap); }
     if (v.vis.trk) for (const t of v.vis.trk) t.uOff.value = (v.wheelA * 0.37 * t.k) % t.L;
   } else if (v.type === 'jeep') {
     v.vis.turret.rotation.y = rel;
