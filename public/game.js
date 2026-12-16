@@ -700,7 +700,8 @@ function marsH(x, z) {
 }
 const ISLE = () => MAP_ID === 'ice' || MAP_ID === 'storm';      // the island maps (same outline and bases)
 let MAP_ID = 'valley';
-let CANYON_CAVES = [];             // caves cut into the canyon mesas (filled when the canyon terrain is built)
+let CANYON_CAVES = [], world_villages = [];
+const CAVE = { R: 8, CH: 7.5, L: 26 };   // canyon caves: half-width, height, depth of the tunnel             // caves cut into the canyon mesas (filled when the canyon terrain is built)
 const mapName = id => (MAP_LIST.find(m => m.id === id) || MAP_LIST[0]).name;
 
 // ── Ледяной остров ──
@@ -923,7 +924,7 @@ function buildWorld(seed) {
       // mesas: a blobby noise field cut flat at the top, with a second step on the bigger ones, and lone buttes
       const m = fb(n3, x * 0.0021 + 7, z * 0.0021 - 3, 4) + 0.05 * fb(n4, x * 0.012, z * 0.012, 2);
       const lift = smooth(0.015, 0.05, m) * (88 + 26 * fb(n4, x * 0.003, z * 0.003, 2)) + smooth(0.13, 0.16, m) * 48;
-      h += lift * (1 - clear);
+      h += lift * (1 - clear) * smooth(MAP_X + 60, MAP_X - 220, ax) * smooth(MAP_Z + 60, MAP_Z - 220, Math.abs(z));
       // the dry riverbed: a shallow sandy channel (cuts through the mesas as a gorge)
       const w = segDist(x, z, wadi), kw = smooth(70, 26, w);
       if (kw > 0) h = lerp(h, BASE_Y - 3.5, kw);
@@ -933,40 +934,40 @@ function buildWorld(seed) {
       if (ax > RWY.x0 - 60 && ax < RWY.x1 + 60) flat = Math.max(flat, 1 - smooth(RWY.w, RWY.w + 70, Math.abs(z - RWY.z)));
       if (ax > APRON.x0 - 70 && ax < APRON.x1 + 70) flat = Math.max(flat, apronFlat(x, z));
       h = lerp(h, BASE_Y, flat);
-      // high cliffs all round the edge of the map
-      if (z < -MAP_Z + 220) h += Math.min(260, (-MAP_Z + 220 - z) * 1.3);
-      if (z > MAP_Z - 220) h += Math.min(260, (z - MAP_Z + 220) * 1.3);
-      if (ax > MAP_X - 140) h += Math.min(260, (ax - MAP_X + 140) * 1.3);
-      return Math.max(1.5, h);
+      // no mountains round the edge: open sand out to the horizon (an invisible wall keeps the battle in, see zoneWall);
+      // the ground eases down at the very edge of the drawn terrain onto the endless sand plain
+      h = lerp(h, 1.2, Math.max(smooth(MAP_X + 300, MAP_X + 440, ax), smooth(MAP_Z + 300, MAP_Z + 440, Math.abs(z))));
+      return Math.max(1.2, h);
     };
-    // caves at the foot of the cliffs: a flat slot cut deep into a mesa, roofed over with rock (see the build below)
-    const H0 = H, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]], CR = 14, CL = 42, caves = [];
+    // caves: a low hole in the foot of a cliff, a tunnel straight into the mesa. The coarse ground is cut down under it;
+    // the rock above is drawn again finely (see the build below) with the hole cut out of the cliff face
+    const H0 = H, DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]], caves = [], { R: CR, CH, L: CL } = CAVE;
     const okZone = (x, z) => BASES.every(b => Math.hypot(x - b.x, z - b.z) > BASE_R + 220) && Math.abs(x) < MAP_X - 260 && Math.abs(z) < MAP_Z - 260 && Math.abs(z - roadZ(x)) > 60;
-    for (let gz = -MAP_Z + 260; gz <= MAP_Z - 260; gz += 30) for (let gx = -MAP_X + 260; gx <= MAP_X - 260; gx += 30) {
-      if (!okZone(gx, gz) || caves.some(c => Math.hypot(c.x - gx, c.z - gz) < 300)) continue;
-      const fl = H0(gx, gz); if (fl > BASE_Y + 9) continue;
+    for (let gz = -MAP_Z + 260; gz <= MAP_Z - 260; gz += 25) for (let gx = -MAP_X + 260; gx <= MAP_X - 260; gx += 25) {
+      if (!okZone(gx, gz) || caves.some(c => Math.hypot(c.x - gx, c.z - gz) < 280)) continue;
+      const fl = H0(gx, gz); if (fl > BASE_Y + 8) continue;
       for (const [dx, dz] of DIRS) {
         const px = -dz, pz = dx, at = (t, w) => H0(gx + dx * t + px * w, gz + dz * t + pz * w);
-        if (at(-24, 0) > BASE_Y + 10 || at(-24, CR) > BASE_Y + 14 || at(-24, -CR) > BASE_Y + 14) continue;      // open ground in front
-        // the mouth goes where the cliff face is already well above the cave roof, all across its width
-        let e = -1; for (let t = 0; t <= 34; t += 2) if ([-CR - 6, 0, CR + 6].every(w => at(t, w) > fl + 24)) { e = t; break; }
-        if (e < 0) continue;
-        let ok = true; for (const t of [10, 20, 30, CL + 6]) for (const w of [-CR - 10, 0, CR + 10]) if (at(e + t, w) < fl + 55) ok = false;   // solid mesa behind
+        if ([-CR - 8, 0, CR + 8].some(w => at(-18, w) > fl + 4)) continue;                                      // open ground in front
+        let u0 = -1; for (let t = 0; t <= 24; t++) if (at(t, 0) > fl + 2.5) { u0 = t; break; }                  // the foot of the cliff
+        if (u0 < 0) continue;
+        let u1 = -1; for (let t = u0; t <= u0 + 20; t++) if ([-CR - 2, -CR / 2, 0, CR / 2, CR + 2].every(w => at(t, w) > fl + CH + 2.5)) { u1 = t; break; }   // rock over the roof
+        if (u1 < 0) continue;
+        let ok = true; for (let t = u1 + 4; t <= u1 + CL + 14; t += 5) for (const w of [-CR - 28, -CR - 14, -CR, 0, CR, CR + 14, CR + 28]) if (at(t, w) < fl + CH + 12) ok = false;
         if (!ok) continue;
-        caves.push({ x: gx + dx * e, z: gz + dz * e, dx, dz, fl, n: caves.length }); break;
+        caves.push({ x: gx, z: gz, dx, dz, fl, u0, u1, n: caves.length }); break;
       }
       if (caves.length >= 14) break;
     }
-    for (const c of caves) { let top = 0; for (let t = 4; t <= CL; t += 6) for (const w of [-CR - 8, 0, CR + 8]) top = Math.max(top, H0(c.x + c.dx * t - c.dz * w, c.z + c.dz * t + c.dx * w)); c.top = top; }
+    for (const c of caves) { let top = 0; for (let t = c.u1; t <= c.u1 + CL + 18; t += 4) for (const w of [-CR - 30, -CR - 12, 0, CR + 12, CR + 30]) top = Math.max(top, H0(c.x + c.dx * t - c.dz * w, c.z + c.dz * t + c.dx * w)); c.top = top; c.H0 = H0; }
     CANYON_CAVES = caves;
     H = (x, z) => {
       let h = H0(x, z);
       for (const c of caves) {
         const u = (x - c.x) * c.dx + (z - c.z) * c.dz, w = Math.abs(-(x - c.x) * c.dz + (z - c.z) * c.dx);
-        if (u < -46 || u > CL + 10 || w > CR + 30) continue;
-        const k = smooth(CR + 14, CR + 4, w) * smooth(CL + 10, CL + 2, u) * smooth(-8, 0, u);
-        h = lerp(h, c.fl, k);
-        if (u < 0) h = lerp(h, c.fl, smooth(CR + 30, CR + 10, w) * smooth(-46, -26, u));     // the rubble in front levelled: a clear way in
+        if (u < -34 || u > c.u1 + CL + 18 || w > CR + 30) continue;
+        h = lerp(h, c.fl, smooth(CR + 26, CR + 13, w) * smooth(c.u1 + CL + 16, c.u1 + CL + 4, u) * smooth(c.u0 - 14, c.u0 - 2, u));     // the tunnel (wide: the ground grid is 13 m)
+        if (u < c.u0) h = lerp(h, c.fl, smooth(CR + 24, CR + 10, w) * smooth(-34, -20, u));                                    // a clear way in
       }
       return h;
     };
@@ -1012,6 +1013,7 @@ function buildWorld(seed) {
   const addBox = (x, z, hx, hz, y1) => boxes.push({ x, z, hx, hz, y0: -5, y1 });
   const covers = [];
   if (!CANYON) CANYON_CAVES = [];
+  world_villages = [];
 
   // ── terrain ──
   const SX = MAP_X * 2 + 900, SZ = MAP_Z * 2 + 900;
@@ -1039,8 +1041,19 @@ function buildWorld(seed) {
         cSand = new THREE.Color(1.9, 1.75, 1.3), cWet = new THREE.Color(1.1, 1.02, 0.86), cBase = new THREE.Color(1.15, 1.13, 1.1), cSnow = new THREE.Color(2.6, 2.65, 2.7), c = new THREE.Color();
   const cIce = new THREE.Color(0.8, 0.82, 0.86), cIce2 = new THREE.Color(0.72, 0.76, 0.82), cGrassW = new THREE.Color(0.5, 0.5, 0.4), cRockW = new THREE.Color(0.33, 0.34, 0.37),
         cPeak = new THREE.Color(0.9, 0.92, 0.96), cBaseW = new THREE.Color(0.6, 0.6, 0.6), cShore = new THREE.Color(0.55, 0.57, 0.6);
-  const cDesert = new THREE.Color(1.62, 1.18, 0.78), cDesert2 = new THREE.Color(1.72, 1.32, 0.9), cMesaTop = new THREE.Color(1.5, 0.92, 0.56), cCliff = new THREE.Color(1.12, 0.52, 0.32),
-        cCliff2 = new THREE.Color(1.36, 0.72, 0.44), cWadi = new THREE.Color(1.8, 1.52, 1.12), cBaseD = new THREE.Color(1.3, 1.14, 0.96);
+  const cDesert = new THREE.Color(0.8, 0.58, 0.32), cDesert2 = new THREE.Color(0.86, 0.65, 0.38), cMesaTop = new THREE.Color(0.66, 0.36, 0.2), cCliff = new THREE.Color(0.44, 0.17, 0.09),
+        cCliff2 = new THREE.Color(0.58, 0.27, 0.14), cWadi = new THREE.Color(0.9, 0.74, 0.5), cBaseD = new THREE.Color(0.74, 0.64, 0.5);
+  // the canyon's ground colour at a point (the terrain and the rock drawn over the caves share it)
+  const canyonCol = (c, x, y, z, slope) => {
+    const band = 0.5 + 0.5 * Math.sin(y * 0.22 + n2(x * 0.01, z * 0.01) * 3);
+    c.copy(cDesert).lerp(cDesert2, n2(x * 0.005, z * 0.005));
+    if (y > 26) c.lerp(cMesaTop, smooth(26, 60, y));
+    if (slope > 0.2) c.copy(cCliff).lerp(cCliff2, band).multiplyScalar(0.92 + 0.12 * smooth(30, 140, y));
+    if (y < BASE_Y - 0.5) c.lerp(cWadi, 0.75);
+    for (const b of BASES) if (Math.hypot(x - b.x, z - b.z) < BASE_R) c.lerp(cBaseD, 0.4);
+    if (inPad(x, z, -4)) c.lerp(cBaseD, 0.3);
+    return c;
+  };
   const cMud = new THREE.Color(1.0, 0.86, 0.66), cWetRock = new THREE.Color(0.72, 0.74, 0.78), cMoss = new THREE.Color(0.95, 1.1, 0.8), cBaseS = new THREE.Color(1.05, 1.05, 1.02);
   for (let i = 0; i < p2.count; i += 3) {
     const x = (p2.getX(i) + p2.getX(i + 1) + p2.getX(i + 2)) / 3, y = (p2.getY(i) + p2.getY(i + 1) + p2.getY(i + 2)) / 3, z = (p2.getZ(i) + p2.getZ(i + 1) + p2.getZ(i + 2)) / 3;
@@ -1053,14 +1066,8 @@ function buildWorld(seed) {
       continue;
     }
     if (CANYON) {   // sand on the floor, red rock with banded strata on the cliffs, orange crust on the mesa tops
-      const band = 0.5 + 0.5 * Math.sin(y * 0.22 + n2(x * 0.01, z * 0.01) * 3);
-      c.copy(cDesert).lerp(cDesert2, n2(x * 0.005, z * 0.005));
-      if (y > 26) c.lerp(cMesaTop, smooth(26, 60, y));
-      if (slope > 0.2) c.copy(cCliff).lerp(cCliff2, band).multiplyScalar(0.92 + 0.12 * smooth(30, 140, y));
-      if (y < BASE_Y - 0.5) c.lerp(cWadi, 0.75);
-      for (const b of BASES) if (Math.hypot(x - b.x, z - b.z) < BASE_R) c.lerp(cBaseD, 0.4);
-      if (inPad(x, z, -4)) c.lerp(cBaseD, 0.3);
-      c.multiplyScalar(0.95 + rand() * 0.08);
+      canyonCol(c, x, y, z, slope);
+      c.multiplyScalar(0.96 + rand() * 0.06);
       for (let k = 0; k < 3; k++) { cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b; }
       continue;
     }
@@ -1114,8 +1121,12 @@ function buildWorld(seed) {
   if (!MARSMAP) tmat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `
     vec4 sampledDiffuseColor = texture2D( map, vMapUv );
     vec4 tex2 = texture2D( map, vMapUv * 0.213 + vec2(0.37, 0.71) );
-    diffuseColor *= mix( vec4(1.0), mix( sampledDiffuseColor, tex2, 0.45 ) * ${WINTER ? '2.6' : '1.0'}, ${WINTER ? '0.3' : '1.0'} );`); };
+    diffuseColor *= mix( vec4(1.0), mix( sampledDiffuseColor, tex2, 0.45 ) * ${WINTER ? '2.6' : CANYON ? '2.2' : '1.0'}, ${WINTER ? '0.3' : CANYON ? '0.45' : '1.0'} );`); };
   tmat.customProgramCacheKey = () => 'terrain_' + MAP_ID;
+  if (CANYON) {   // the sand plain beyond the drawn ground, out to the horizon
+    const plain = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), new THREE.MeshStandardMaterial({ color: 0xc89a62, roughness: 1 }));
+    plain.rotation.x = -Math.PI / 2; plain.position.y = 0.9; plain.receiveShadow = true; group.add(plain);
+  }
   const terrain = new THREE.Mesh(geo, tmat);
   terrain.receiveShadow = true;
   group.add(terrain);
@@ -1337,46 +1348,81 @@ function buildWorld(seed) {
   cr.castShadow = true;
   const treeProc = new THREE.Group(); treeProc.add(tr, cr); group.add(treeProc);
 
-  // ── caves in the canyon mesas: a rock vault in the slot cut into the cliff, its roof flush with the mesa top ──
-  for (const c of CANYON_CAVES) {
-    const CR = 14, CL = 42, CH = 11, ry = Math.atan2(c.dx, c.dz), n = 18, pos = [], idx = [];
-    const cg = new THREE.Group(); cg.position.set(c.x, c.fl, c.z); cg.rotation.y = ry; group.add(cg);
-    const mIn = M(0x5e3422, { roughness: 1, side: THREE.DoubleSide }), mOut = M(0x8a4a2e, { roughness: 1 });
-    for (let i = 0; i <= n; i++) { const a = Math.PI * i / n, x = Math.cos(a) * CR, y = Math.sin(a) * CH; for (const zz of [0, CL]) { const j = 1 + 0.08 * Math.sin(i * 2.3 + zz); pos.push(x * j, y * j, zz); } }
-    for (let i = 0; i < n; i++) { const a = i * 2; idx.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
-    const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); vg.setIndex(idx); vg.computeVertexNormals();
-    const vault = new THREE.Mesh(vg, mIn); vault.castShadow = vault.receiveShadow = true; cg.add(vault);
-    const sp = new THREE.Shape(); sp.moveTo(-CR, 0); for (let i = 1; i <= n; i++) { const a = Math.PI - Math.PI * i / n; sp.lineTo(Math.cos(a) * CR, Math.sin(a) * CH); } sp.lineTo(-CR, 0);
-    const back = new THREE.Mesh(new THREE.ShapeGeometry(sp), mIn); back.position.z = CL; cg.add(back);
-    // the rock above and beside the vault, up to the mesa top
-    // rough rock, banded like the cliffs and crusted like the mesa tops, its faces jittered so it isn't a clean box
-    const rockBox = (w, h, l, px, py, pz) => {
-      const g = new THREE.BoxGeometry(w, h, l, 6, Math.max(2, Math.round(h / 6)), 6), p = g.attributes.position, col = [];
-      for (let i = 0; i < p.count; i++) {
-        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), wy = c.fl + py + y, edge = y > -h / 2 + 0.5;
-        const j = edge ? 1.6 : 0; p.setXYZ(i, x + (n2(x * 0.3 + z * 0.1 + c.n, y * 0.3) - .5) * j * 2, y + (y > h / 2 - 0.5 ? (n2(x * 0.2, z * 0.2 + c.n) - .5) * 3 : 0), z + (n2(z * 0.3 + x * 0.1, y * 0.3 + c.n) - .5) * j * 2);
-        const band = 0.5 + 0.5 * Math.sin(wy * 0.22 + n2(x * 0.01, z * 0.01) * 3);
-        const cc = y > h / 2 - 0.5 ? cMesaTop.clone() : cCliff.clone().lerp(cCliff2, band).multiplyScalar(0.92 + 0.12 * smooth(30, 140, wy));
-        cc.multiplyScalar(0.27); col.push(cc.r, cc.g, cc.b);
+  // ── caves in the canyon mesas: the cliff and the rock above the tunnel drawn finely from the uncut ground, with a
+  // ragged hole where the cliff face is lower than the tunnel's arch; inside, a dark rock vault ──
+  if (CANYON_CAVES.length) {
+    const { R: CR, CH, L: CL } = CAVE, mIn = M(0x4a2a1c, { roughness: 1, side: THREE.DoubleSide });
+    const rockMat = tmat.clone(); rockMat.side = THREE.DoubleSide; rockMat.onBeforeCompile = tmat.onBeforeCompile; rockMat.customProgramCacheKey = () => 'cave_' + MAP_ID;
+    for (const c of CANYON_CAVES) {
+      const H0 = c.H0, rr = mulberry32(900 + c.n), STEP = 1.1, W = CR + 32, U0 = c.u0 - 3, U1 = c.u1 + CL + 20;
+      const arch = (w, k) => CH * Math.sqrt(Math.max(0, 1 - (w / CR) ** 2)) + (n2(k * 0.4 + c.n * 13, w * 0.35) - .5) * 1.6;   // a ragged arch
+      const wp = (u, w) => [c.x + c.dx * u - c.dz * w, c.z + c.dz * u + c.dx * w];
+      const nu = Math.ceil((U1 - U0) / STEP) + 1, nw = Math.ceil(2 * W / STEP) + 1, pos = [], hole = [];
+      for (let iu = 0; iu < nu; iu++) for (let iw = 0; iw < nw; iw++) {
+        const u = U0 + iu * STEP, w = -W + iw * STEP, [x, z] = wp(u, w), y = H0(x, z) + 0.12;
+        pos.push(x, y, z); hole.push(Math.abs(w) < CR + 0.6 && y < c.fl + Math.max(0.5, arch(w, u)));
       }
-      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
-      const m = new THREE.Mesh(g, mRock); m.position.set(px, py, pz); m.castShadow = m.receiveShadow = true; cg.add(m); return m;
-    };
-    const mRock = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true });
-    const roofH = Math.max(6, c.top - c.fl - CH + 3);
-    rockBox(CR * 2 + 26, roofH, CL + 6, 0, CH - 1 + roofH / 2, 3 + (CL + 6) / 2);
-    for (const sd of [-1, 1]) rockBox(12, CH + 1, CL + 6, sd * (CR + 6), (CH - 1) / 2, 3 + (CL + 6) / 2);
-    // a ragged rim of boulders round the mouth
-    const rr = mulberry32(900 + c.n);
-    for (let i = 0; i <= 9; i++) { const a = Math.PI * i / 9, b = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), mOut); const s = 2.6 + rr() * 2.6;
-      b.scale.set(s * 1.3, s, s); b.position.set(Math.cos(a) * (CR + 2.2), Math.sin(a) * (CH + 1.2) - 0.5, 1.2 + rr() * 1.4); b.rotation.set(rr() * 6, rr() * 6, 0); b.castShadow = true; cg.add(b); }
-    // solid parts (axis-aligned: caves open north, south, east or west)
-    const aabb = (u0, u1, w0, w1, y0, y1) => { const xs = [c.x + c.dx * u0 - c.dz * w0, c.x + c.dx * u1 - c.dz * w1], zs = [c.z + c.dz * u0 + c.dx * w0, c.z + c.dz * u1 + c.dx * w1];
-      return { x: (xs[0] + xs[1]) / 2, z: (zs[0] + zs[1]) / 2, hx: Math.abs(xs[1] - xs[0]) / 2, hz: Math.abs(zs[1] - zs[0]) / 2, y0, y1 }; };
-    boxes.push(aabb(0, CL + 6, CR, CR + 10, -5, c.fl + CH + 1), aabb(0, CL + 6, -CR - 10, -CR, -5, c.fl + CH + 1));     // the side walls
-    boxes.push(aabb(CL, CL + 6, -CR, CR, -5, c.fl + CH + 1));                                                         // the back
-    boxes.push(aabb(1, CL + 6, -CR - 10, CR + 10, c.fl + CH - 1.5, c.fl + CH - 1 + roofH));                          // the roof
-    const ci = aabb(0, CL, -CR, CR, 0, 0); covers.push({ x: ci.x, z: ci.z, hx: ci.hx, hz: ci.hz, top: c.fl + CH });
+      const idx = [];
+      for (let iu = 0; iu < nu - 1; iu++) for (let iw = 0; iw < nw - 1; iw++) {
+        const a = iu * nw + iw, b = a + 1, d = a + nw, e = d + 1;
+        if (hole[a] || hole[b] || hole[d] || hole[e]) continue;
+        idx.push(a, d, b, b, d, e);
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+      const nr = g.attributes.normal, col = [], uv = [], cc = new THREE.Color();
+      for (let i = 0; i < pos.length / 3; i++) { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; canyonCol(cc, x, y, z, 1 - Math.abs(nr.getY(i))); col.push(cc.r, cc.g, cc.b); uv.push((x + SX / 2) / SX, (SZ / 2 - z) / SZ); }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      const rock = new THREE.Mesh(g, rockMat); rock.castShadow = rock.receiveShadow = true; group.add(rock);
+      // the tunnel: a dark vault from where the rock closes over it, to a back wall
+      const cg = new THREE.Group(); cg.position.set(c.x, c.fl, c.z); cg.rotation.y = Math.atan2(c.dx, c.dz); group.add(cg);
+      const n = 16, vp = [], vi = [], z0 = c.u1 - 1, z1 = c.u1 + CL;
+      for (let i = 0; i <= n; i++) { const a = Math.PI * i / n; for (const zz of [z0, z1]) { const j = 1 + 0.07 * Math.sin(i * 2.1 + zz * 0.3); vp.push(Math.cos(a) * CR * j, Math.sin(a) * CH * j, zz); } }
+      for (let i = 0; i < n; i++) { const a = i * 2; vi.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+      const vg = new THREE.BufferGeometry(); vg.setAttribute('position', new THREE.Float32BufferAttribute(vp, 3)); vg.setIndex(vi); vg.computeVertexNormals();
+      const vault = new THREE.Mesh(vg, mIn); vault.receiveShadow = true; cg.add(vault);
+      const sp = new THREE.Shape(); sp.moveTo(-CR, 0); for (let i = 1; i <= n; i++) { const a = Math.PI - Math.PI * i / n; sp.lineTo(Math.cos(a) * CR, Math.sin(a) * CH); } sp.lineTo(-CR, 0);
+      const back = new THREE.Mesh(new THREE.ShapeGeometry(sp), mIn); back.position.z = z1; cg.add(back);
+      for (let i = 0; i < 5; i++) { const b = new THREE.Mesh(new THREE.DodecahedronGeometry(1, 0), mIn); const s2 = 0.6 + rr() * 1.1; b.scale.set(s2 * 1.4, s2, s2); b.position.set((rr() - .5) * CR * 1.6, s2 * 0.4, z0 + 4 + rr() * (CL - 8)); cg.add(b); }
+      // solid parts (caves open north, south, east or west, so these are exact)
+      const aabb = (u0, u1, w0, w1, y0, y1) => { const [xa, za] = wp(u0, w0), [xb, zb] = wp(u1, w1); return { x: (xa + xb) / 2, z: (za + zb) / 2, hx: Math.abs(xb - xa) / 2, hz: Math.abs(zb - za) / 2, y0, y1 }; };
+      const top = c.top + 2;
+      boxes.push(aabb(c.u0, z1 + 18, CR, CR + 30, -5, top), aabb(c.u0, z1 + 18, -CR - 30, -CR, -5, top));    // the rock either side of the hole
+      boxes.push(aabb(z1, z1 + 18, -CR, CR, -5, top));                                                       // the back
+      boxes.push(aabb(c.u1, z1 + 18, -CR - 30, CR + 30, c.fl + CH - 0.8, top));                             // the rock over the tunnel
+      const ci = aabb(c.u1, z1, -CR, CR, 0, 0); covers.push({ x: ci.x, z: ci.z, hx: ci.hx, hz: ci.hz, top: c.fl + CH });
+    }
+  }
+  // ── adobe villages on the open sand: flat-roofed mud-brick houses with parapets, a few domes ──
+  if (CANYON) {
+    const vr = mulberry32(4711), sites = [], flatAt = (x, z) => { let lo = 1e9, hi = -1e9; for (let a = 0; a < 8; a++) for (const r of [0, 40, 75]) { const y = H(x + Math.cos(a * 0.785) * r, z + Math.sin(a * 0.785) * r); lo = Math.min(lo, y); hi = Math.max(hi, y); } return hi - lo < 5 && lo > BASE_Y - 0.5 && hi < BASE_Y + 12; };
+    const cand = []; for (let gz = -MAP_Z + 200; gz <= MAP_Z - 200; gz += 40) for (let gx = -MAP_X + 300; gx <= MAP_X - 300; gx += 40) cand.push([gx, gz, vr()]);
+    cand.sort((a, b) => a[2] - b[2]);
+    for (const [gx, gz] of cand) {
+      if (sites.length >= 6) break;
+      const x = gx + (vr() - .5) * 30, z = gz + (vr() - .5) * 30;
+      if (BASES.some(b => Math.hypot(x - b.x, z - b.z) < BASE_R + 260) || Math.abs(z - roadZ(x)) < 70 || inPad(x, z, 110)) continue;
+      if (CANYON_CAVES.some(c => Math.hypot(c.x - x, c.z - z) < 170) || sites.some(p => Math.hypot(p[0] - x, p[1] - z) < 480) || !flatAt(x, z)) continue;
+      sites.push([x, z]);
+    }
+    const walls = [], roofs = [], doors = [], domes = [], wcol = [0xd8b98c, 0xcfa977, 0xe2c79e, 0xc49766, 0xdcc19b, 0xe9d8b8].map(h => new THREE.Color(h));
+    for (const [cx, cz] of sites) for (let x = cx - 76; x <= cx + 76; x += 17) for (let z = cz - 76; z <= cz + 76; z += 17) {
+      const px = x + (vr() - .5) * 4, pz = z + (vr() - .5) * 4;
+      if (Math.hypot(px - cx, pz - cz) > 72 + (vr() - .5) * 16 || Math.abs(px - cx) < 7 || Math.abs(pz - cz) < 7 || vr() < 0.25) continue;   // round-ish, two streets through
+      const w = 8 + vr() * 5, l = 8 + vr() * 5, h = 4.5 + vr() * (vr() < 0.25 ? 6 : 2.5), y = Math.min(H(px - w / 2, pz - l / 2), H(px + w / 2, pz + l / 2), H(px, pz)) - 0.4;
+      if (Math.abs(H(px, pz) - BASE_Y) > 8) continue;
+      const c = wcol[Math.floor(vr() * wcol.length)];
+      walls.push([px, y + h / 2, pz, w, h, l, c]); roofs.push([px, y + h + 0.45, pz, w + 0.5, 0.9, l + 0.5, c.clone().multiplyScalar(0.9)]);
+      const side = Math.floor(vr() * 4), dx = [0, 0, 1, -1][side], dz = [1, -1, 0, 0][side];
+      doors.push([px + dx * (w / 2 + 0.05), y + 1.2, pz + dz * (l / 2 + 0.05), dx ? 0.12 : 1.6, 2.4, dz ? 0.12 : 1.6]);
+      if (vr() < 0.09) domes.push([px, y + h, pz, Math.min(w, l) * 0.32]);
+      boxes.push({ x: px, z: pz, hx: w / 2, hz: l / 2, y0: -5, y1: y + h + 0.9 });
+    }
+    const put = (geo, mat, list, f) => { if (!list.length) return; const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach((t, i) => { f(t); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix); if (t[6]) im.setColorAt(i, t[6]); }); im.castShadow = im.receiveShadow = true; group.add(im); };
+    const box1 = new THREE.BoxGeometry(1, 1, 1), adobe = M(0xffffff, { roughness: 0.95 });
+    const boxT = t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, 0, 0); dummy.scale.set(t[3], t[4], t[5]); };
+    put(box1, adobe, walls, boxT); put(box1, adobe, roofs, boxT); put(box1, M(0x3a2a1e, { roughness: 1 }), doors, boxT);
+    put(new THREE.SphereGeometry(1, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2), M(0xece2cf, { roughness: 0.8 }), domes, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(t[3]); });
+    world_villages = sites;
   }
   // ── dirt road between the bases, telegraph poles (Ледяной остров: tracks around the mountains) ──
   if (ICEMAP) {
@@ -1411,12 +1457,12 @@ function buildWorld(seed) {
   for (let i = 0; i < (MARSMAP ? 0 : 9000) && PR.bush.length < (ICEMAP ? 700 : CANYON ? 2600 : 2200); i++) {
     const x = (rand() * 2 - 1) * (MAP_X - 100), z = ICEMAP ? (rand() * 2 - 1) * (MAP_Z - 60) : (rand() * 2 - 1) * 760 - 240, y = H(x, z);
     if (ICEMAP && (y > 200 || nearIceRoad(x, z, 7))) continue;
-    if (y < 3 || y > 170 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8))) continue;
+    if (y < 3 || y > 170 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8)) || world_villages.some(p => Math.hypot(p[0] - x, p[1] - z) < 90) || CANYON_CAVES.some(c => Math.hypot(c.x + c.dx * c.u0 - x, c.z + c.dz * c.u0 - z) < 50)) continue;
     PR.bush.push([x, y + 0.5, z, rand() * 3, 0.6 + rand() * 1.1]);
   }
   for (let i = 0; i < 6000 && PR.rock.length < (MARSMAP ? 1400 : CANYON ? 2000 : 700); i++) {
     const x = (rand() * 2 - 1) * (MAP_X - 60), z = (rand() * 2 - 1) * (MAP_Z - 100), y = H(x, z);
-    if (y < 1 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8))) continue;
+    if (y < 1 || onBasePad(x, z) || Math.abs(z - roadZ(x)) < 8 || inPad(x, z, 6) || covers.some(c => inCover(c, x, z, null, -8)) || world_villages.some(p => Math.hypot(p[0] - x, p[1] - z) < 90) || CANYON_CAVES.some(c => Math.hypot(c.x + c.dx * c.u0 - x, c.z + c.dz * c.u0 - z) < 50)) continue;
     PR.rock.push([x, y + 0.2, z, rand() * 6, 0.5 + rand() * rand() * 3.5, rand() * 3]);
   }
   for (let i = 0; i < (ICEMAP || NOSEA ? 0 : 600) && PR.hay.length < 40; i++) {
@@ -6043,6 +6089,16 @@ function canSee(from, o) {
   return ok;
 }
 socket.on('lockwarn', () => { lockWarnUntil = performance.now() + 1400; });
+// «Каньон» has no mountains round the edge: an invisible wall keeps everything in. Planes and helicopters are turned
+// back (no crash), machines on the ground just stop. Returns true near the wall (for the warning)
+const ZONE = { X: MAP_X - 30, Z: MAP_Z - 30, WARN: 160 };
+function zoneWall(v) {
+  if (MAP_ID !== 'canyon' || !v || !v.alive) return false;
+  const ax = Math.abs(v.pos.x), az = Math.abs(v.pos.z), air = v.type === 'plane' || v.type === 'drone';
+  if (ax > ZONE.X) { v.pos.x = Math.sign(v.pos.x) * ZONE.X; if (air) { if (Math.sin(v.h) * v.pos.x > 0) v.h = -v.h; } else v.speed = 0; if (v.vel) v.vel.x = 0; if (v.vx != null) v.vx = 0; }
+  if (az > ZONE.Z) { v.pos.z = Math.sign(v.pos.z) * ZONE.Z; if (air) { if (Math.cos(v.h) * v.pos.z > 0) v.h = Math.PI - v.h; } else v.speed = 0; if (v.vel) v.vel.z = 0; if (v.vz != null) v.vz = 0; }
+  return ax > ZONE.X - ZONE.WARN || az > ZONE.Z - ZONE.WARN;
+}
 function updateMe(dt, now) {
   const v = myVehicle();
   warnText = '';
@@ -6059,6 +6115,7 @@ function updateMe(dt, now) {
   else if (v.type === 'drone') driveDrone(v, dt, frozen);
   else driveShip(v, dt, frozen);
   if (v.type === 'plane') { v.aimYaw = v.h; v.aimPitch = v.p; }
+  if (zoneWall(v)) warnText = 'ВЕРНИТЕСЬ В ЗОНУ БОЕВЫХ ДЕЙСТВИЙ';
   // an enemy ship has me locked: warn, beep — time to get behind something
   if (performance.now() < lockWarnUntil) { warnText = 'РАКЕТНЫЙ ЗАХВАТ! УЙДИТЕ В УКРЫТИЕ'; lockBeep -= dt; if (lockBeep <= 0) { audio.tone(1500, 0.08, 0.05); lockBeep = 0.22; } }
   if (!warnText && aimHit && aimHit.kind === 'box' && aimHit.b && aimHit.b.hangar != null && aimHit.b.hangar !== v.team) { const eh = world.hangars.find(h => h.team === aimHit.b.hangar); if (eh && eh.hp > 0) warnText = 'ВРАЖЕСКИЙ АНГАР · ' + Math.round(eh.hp / eh.max * 100) + '%'; }
@@ -8203,7 +8260,7 @@ function frame(now) {
   waterUniforms.uTime.value = now / 1000;
   updateBaseAlarm(now);
   if (inGame && world) {
-    for (const v of vehicles.values()) { if (isAuto(v)) { if (v.bot) botDrive(v, dt); else if (!v.order) autoDrive(v, dt); } else if (v.vid !== myVid || mySeat === 1) updateRemote(v, dt, now); }
+    for (const v of vehicles.values()) { if (isAuto(v)) { if (v.bot) botDrive(v, dt); else if (!v.order) autoDrive(v, dt); zoneWall(v); } else if (v.vid !== myVid || mySeat === 1) updateRemote(v, dt, now); }
     updateOrders(dt);
     if (mode === 'drive') { const v = myVehicle(); if (v && v.alive) updateAim(v); }
     updateMe(dt, now);
