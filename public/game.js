@@ -990,7 +990,7 @@ function buildWorld(seed) {
     if (ax > RWY.x0 - 80) flat = Math.max(flat, 1 - smooth(RWY.w + 40, RWY.w + 150, Math.abs(z - RWY.z)));
     if (ax > APRON.x0 - 70 && ax < APRON.x1 + 70) flat = Math.max(flat, apronFlat(x, z));
     h = lerp(h, BASE_Y, flat);
-    const d = Math.max(ax - RUINS_C.WX - 40, az - RUINS_C.WZ - 40);
+    const d = Math.max(ax - RUINS_C.WX - 75, az - RUINS_C.WZ - 75);   // a flat strip 75 m wide outside the wall
     if (d > 0) h = lerp(h + smooth(0, 230, d) * (70 + 60 * n2(x * 0.005, z * 0.005)) + (n2(x * 0.03, z * 0.03) - .5) * 8 * smooth(0, 60, d), 1.2, smooth(320, 440, d));
     return Math.max(1.2, h);
   };
@@ -1099,7 +1099,7 @@ function buildWorld(seed) {
       if (d > 3) c.copy(cHillR).lerp(cHillR2, n2(x * 0.006, z * 0.006)).lerp(cRubR, Math.min(1, slope * 2));
       else if (ruinClear(x, z, 12)) c.copy(cConcR).lerp(cStreetR, n2(x * 0.02, z * 0.02) * 0.6);
       else if (ruinStreet(x, z)) c.copy(cStreetR);
-      else c.copy(cRubR);
+      else c.copy(cStreetR).lerp(cRubR, 0.4);
       c.multiplyScalar(0.94 + rand() * 0.08);
       for (let k = 0; k < 3; k++) { cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b; }
       continue;
@@ -4492,7 +4492,7 @@ function xformBoxes(list, x, y, z, ry) {
 // squares inside the city; a wall of concrete T-wall slabs with watchtowers round it is the edge of the battlefield.
 // Drawing: the houses near the camera in full detail, the rest of the city as simple shapes.
 const RUINS_C = {
-  x0: -1479, x1: 1499, z0: -1019, z1: 999, BLOCK: 98, STREET: 22, WX: 1560, WZ: 1060, NEAR: 130,
+  x0: -1479, x1: 1499, z0: -1019, z1: 999, BLOCK: 98, STREET: 22, WX: 1560, WZ: 1060, NEAR: 350,
   SIZE: { '01': [7.54, 6.47, 6.61], '02': [6.68, 6.44, 8.96], '03': [5.18, 6.19, 7.71], '04': [5.4, 7.74, 7.45], '05': [7.97, 8.59, 6.29], '06': [5.35, 7.74, 7.45],
           '07': [8.55, 7.69, 6.07], '08': [5.08, 8.08, 7.38], '09': [6.01, 8.28, 7.88], '10': [6.21, 6.11, 8.53], '11': [5.08, 8.08, 7.38], '12': [6.65, 6.44, 8.96],
           '13': [6.22, 6.1, 8.45], '14': [7.99, 6.91, 7.54], '15': [8.53, 7.71, 6.07], '16': [5.21, 6.78, 7.9], '17': [6.01, 8.28, 7.88], '18': [7.72, 6.47, 6.85],
@@ -4510,11 +4510,6 @@ function ruinClear(x, z, m = 0) {
   if (Math.hypot(x - b.x, z - b.z) < BASE_R + 45 + m) return true;
   if (ax > RWY.x0 - 50 - m && ax < RWY.x1 + 30 + m && z > RWY.z + APRON.u0 - 22 - m && z < RWY.z + RWY.w + 28 + m) return true;
   return RUIN_SPOTS.some(([px, pz, r]) => Math.hypot(ax - px, z - pz) < r + m);
-}
-function ruinStreet(x, z) {
-  const C = RUINS_C, P = C.BLOCK + C.STREET;
-  if (x < C.x0 || x > C.x1 || z < C.z0 || z > C.z1) return true;
-  return ((x - C.x0) % P + P) % P > C.BLOCK || ((z - C.z0) % P + P) % P > C.BLOCK;
 }
 // old concrete: weathered slabs, drifted dust, cracks; 'rwy' also has faded runway paint (no wrap), 'tile' repeats
 function ruinTex(kind) {
@@ -4547,60 +4542,72 @@ function ruinTex(kind) {
   if (!rwy) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   return (RUIN_TEX[kind] = t);
 }
-// the city: houses and their colliders (one solid block per footprint, up to the top of its stack), the wall, rubble
+// the dusty ground: patches of darker rubble here and there (no street grid any more)
+function ruinStreet(x, z) { return Math.sin(x * 0.013 + Math.cos(z * 0.011) * 2) + Math.sin(z * 0.017 + x * 0.005) > -0.5; }
+// the 10 cracked gaps in the wall: [side, position along it]; mirrored left/right so both teams have the same
+const RUIN_GAPS = [['n', -1000], ['n', 0], ['n', 1000], ['s', -1000], ['s', 0], ['s', 1000], ['w', -520], ['w', 620], ['e', -520], ['e', 620]];
+const RUIN_GAP_W = 16;
+// the map: 100 ruined houses spread over the ground inside the wall (one collider each), rubble round them, the wall
 function ruinsBuild(group, boxes) {
-  const C = RUINS_C, R = mulberry32(4242), P = C.BLOCK + C.STREET, placed = RUIN_NAMES.map(() => []), foot = [], dummy = new THREE.Object3D();
+  const C = RUINS_C, R = mulberry32(4242), placed = RUIN_NAMES.map(() => []), foot = [], dummy = new THREE.Object3D();
   const size = k => C.SIZE[RUIN_NAMES[k]];
-  for (let bx = C.x0; bx + C.BLOCK <= C.x1 + 0.1; bx += P) for (let bz = C.z0; bz + C.BLOCK <= C.z1 + 0.1; bz += P) {
-    const mid = Math.max(0, 1 - Math.hypot((bx + C.BLOCK / 2) / 1500, (bz + C.BLOCK / 2) / 1000) / 1.4);
-    if (R() < 0.06) continue;                                                         // a flattened block: an open rubble field
-    for (let x = bx + 9; x < bx + C.BLOCK - 6; x += 18 + R() * 4) for (let z = bz + 9; z < bz + C.BLOCK - 6; z += 18 + R() * 4) {
-      if (R() < 0.12 || ruinClear(x, z, 14)) continue;
-      const k = Math.floor(R() * RUIN_NAMES.length), s = 1.9 + R() * 0.6, q = Math.floor(R() * 4), sz = size(k);
-      const hx = (q % 2 ? sz[2] : sz[0]) * s / 2, hz = (q % 2 ? sz[0] : sz[2]) * s / 2;
-      const px = Math.min(Math.max(x, bx + 1 + hx), bx + C.BLOCK - 1 - hx), pz = Math.min(Math.max(z, bz + 1 + hz), bz + C.BLOCK - 1 - hz);   // kept off the street
-      const y = H(px, pz) - 0.6; let top = y + sz[1] * s * 0.9;
-      placed[k].push([px, y, pz, q * Math.PI / 2, s]);
-      if (R() < 0.07 + mid * 0.16) {                                                  // a second house on top: a taller wreck
-        const k2 = Math.floor(R() * RUIN_NAMES.length), y2 = y + sz[1] * s * 0.82, s2 = s * 0.97;
-        placed[k2].push([px, y2, pz, (q + 1 + Math.floor(R() * 3)) * Math.PI / 2, s2]); top = y2 + size(k2)[1] * s2 * 0.9;
-        if (false) { const k3 = Math.floor(R() * RUIN_NAMES.length), y3 = y2 + size(k2)[1] * s2 * 0.8, s3 = s * 0.95; placed[k3].push([px, y3, pz, Math.floor(R() * 4) * Math.PI / 2, s3]); top = y3 + size(k3)[1] * s3 * 0.85; }
-      }
-      boxes.push({ x: px, z: pz, hx: hx * 0.92, hz: hz * 0.92, y0: -5, y1: top });
-      foot.push([px, pz, hx, hz]);
-    }
+  for (let tries = 0; foot.length < 100 && tries < 20000; tries++) {
+    const x = (R() * 2 - 1) * (C.WX - 45), z = (R() * 2 - 1) * (C.WZ - 45);
+    if (ruinClear(x, z, 30) || foot.some(f => Math.hypot(f[0] - x, f[1] - z) < 120)) continue;
+    const k = Math.floor(R() * RUIN_NAMES.length), s = 2.0 + R() * 0.5, q = Math.floor(R() * 4), sz = size(k);
+    const hx = (q % 2 ? sz[2] : sz[0]) * s / 2, hz = (q % 2 ? sz[0] : sz[2]) * s / 2, y = H(x, z) - 0.6;
+    placed[k].push([x, y, z, q * Math.PI / 2, s]);
+    boxes.push({ x, z, hx: hx * 0.92, hz: hz * 0.92, y0: -5, y1: y + sz[1] * s * 0.9 });
+    foot.push([x, z, hx, hz]);
   }
   C.placed = placed; C.foot = foot; C.group = group; C.hi = []; C.lo = []; C.at.set(1e9, 0, 1e9);
   C.mats = placed.map(list => { const a = new Float32Array(list.length * 16); list.forEach((t, j) => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.setScalar(t[4]); dummy.updateMatrix(); dummy.matrix.toArray(a, j * 16); }); return a; });
-  const inst = (g, m, list, f, shadow = true) => { const im = new THREE.InstancedMesh(g, m, list.length); list.forEach((t, j) => { f(t); dummy.updateMatrix(); im.setMatrixAt(j, dummy.matrix); }); im.castShadow = shadow; im.receiveShadow = true; group.add(im); return im; };
-  // rubble heaps (big ones in the blocks, small on the streets; no colliders) and broken telegraph poles along the streets
-  const rub = [], poles = [];
-  for (let i = 0; i < 11000; i++) {
-    const x = C.x0 + R() * (C.x1 - C.x0), z = C.z0 + R() * (C.z1 - C.z0), st = ruinStreet(x, z); let s = 0.6 + R() * 1.8;
-    if (ruinClear(x, z, -25) && R() < 0.9) continue;
-    if (st || ruinClear(x, z)) s = Math.min(s, 0.55 + R() * 0.4);
-    rub.push([x, H(x, z), z, R() * 6, s * 1.6, s * 0.6, s * 1.3]);
-  }
-  for (let x = C.x0 + C.BLOCK + 4; x < C.x1; x += P) for (let z = C.z0; z < C.z1; z += 38) if (R() < 0.7 && !ruinClear(x, z, 6)) poles.push([x, H(x, z) + 4.3, z, (R() - .5) * 0.3]);
-  inst(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x8a8579, roughness: 1, flatShading: true }), rub, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.set(t[4], t[5], t[6]); }, false);
-  inst(new THREE.CylinderGeometry(0.15, 0.2, 9, 5), new THREE.MeshStandardMaterial({ color: 0x5a5148, roughness: 1 }), poles, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(t[3], 0, t[3] * 0.5); dummy.scale.setScalar(1); });
-  // the wall: tall T-wall slabs on a wide foot, watchtowers at the corners and every 300 m; solid to everything on the ground
-  { const WX = C.WX, WZ = C.WZ, SL = 3.2, slabs = [], towers = [];
-    const run = (x0, z0, x1, z1) => { const L = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(L / SL), ry = Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2;
-      for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t; slabs.push([x, H(x, z) - 0.2, z, ry, 0.9 + R() * 0.08]); }
-      for (let d = 0; d < L - 1; d += 300) { const t = d / L; towers.push([x0 + (x1 - x0) * t, z0 + (z1 - z0) * t]); } };
-    run(-WX, -WZ, WX, -WZ); run(WX, -WZ, WX, WZ); run(WX, WZ, -WX, WZ); run(-WX, WZ, -WX, -WZ);
+  const inst = (g, m, list, f, shadow = true) => { if (!list.length) return; const im = new THREE.InstancedMesh(g, m, list.length); list.forEach((t, j) => { f(t); dummy.updateMatrix(); im.setMatrixAt(j, dummy.matrix); }); im.castShadow = shadow; im.receiveShadow = true; group.add(im); return im; };
+  // rubble: heaps round each house and a scatter of small stones over the ground (no colliders)
+  const rub = [];
+  for (const [fx, fz, hx, hz] of foot) for (let i = 0; i < 26; i++) { const a = R() * TAU, d = Math.max(hx, hz) + 1 + R() * 16, x = fx + Math.cos(a) * d, z = fz + Math.sin(a) * d, s = 0.5 + R() * 1.3 * (1 - (d - hx) / 20); rub.push([x, H(x, z), z, R() * 6, s * 1.6, s * 0.6, s * 1.3]); }
+  for (let i = 0; i < 2500; i++) { const x = (R() * 2 - 1) * C.WX, z = (R() * 2 - 1) * C.WZ; if (ruinClear(x, z, -20)) continue; const s = 0.35 + R() * 0.5; rub.push([x, H(x, z), z, R() * 6, s * 1.6, s * 0.6, s * 1.3]); }
+  // the wall: tall T-wall slabs on a wide foot, watchtowers every ~300 m; 10 cracked gaps, the slabs either side broken
+  { const WX = C.WX, WZ = C.WZ, SL = 3.2, GW = RUIN_GAP_W / 2, slabs = [], broken = [], fallen = [], towers = [], top = BASE_Y + 7;
+    const sides = { n: [-WX, -WZ, WX, -WZ], e: [WX, -WZ, WX, WZ], s: [WX, WZ, -WX, WZ], w: [-WX, WZ, -WX, -WZ] };
+    for (const [nm, [x0, z0, x1, z1]] of Object.entries(sides)) {
+      const L = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(L / SL), ry = Math.atan2(x1 - x0, z1 - z0) + Math.PI / 2, ux = (x1 - x0) / L, uz = (z1 - z0) / L;
+      const along = (x, z) => nm === 'n' || nm === 's' ? x : z;                     // a gap's position is its x (north/south) or z (east/west)
+      const gaps = RUIN_GAPS.filter(g => g[0] === nm).map(g => g[1]);
+      const gapAt = (x, z) => { let d = 1e9; for (const g of gaps) d = Math.min(d, Math.abs(along(x, z) - g)); return d; };
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t, d = gapAt(x, z);
+        if (d < GW) continue;
+        if (d < GW + 7) broken.push([x, H(x, z) - 0.2, z, ry, 0.35 + R() * 0.5, (R() - .5) * 0.5, (R() - .5) * 0.3]);   // cracked, lower, leaning
+        else slabs.push([x, H(x, z) - 0.2, z, ry, 0.9 + R() * 0.08, 0, 0]);
+      }
+      // colliders: the wall in pieces between the gaps
+      const cuts = gaps.map(g => [g - GW, g + GW]).sort((a, b) => a[0] - b[0]);
+      let a = along(x0, z0) < along(x1, z1) ? along(x0, z0) : along(x1, z1); const end = Math.max(along(x0, z0), along(x1, z1));
+      for (const [c0, c1] of [...cuts, [end, end]]) {
+        if (c0 > a) { const m = (a + c0) / 2, h = (c0 - a) / 2; boxes.push(nm === 'n' || nm === 's' ? { x: m, z: z0, hx: h, hz: 1, y0: -5, y1: top } : { x: x0, z: m, hx: 1, hz: h, y0: -5, y1: top }); }
+        a = Math.max(a, c1);
+      }
+      for (const g of gaps) {                                                         // broken slabs lying either side of the gap, and rubble in it
+        for (const sd of [-1, 1]) { const p = g + sd * (GW + 2 + R() * 4), o = (R() < 0.5 ? -1 : 1) * (3 + R() * 2);
+          const x = nm === 'n' || nm === 's' ? p : x0 + o, z = nm === 'n' || nm === 's' ? z0 + o : p; fallen.push([x, H(x, z) + 0.25, z, ry + (R() - .5) * 0.6]); }
+        for (let i = 0; i < 14; i++) { const p = g + (R() * 2 - 1) * (GW + 4), o = (R() * 2 - 1) * 6, x = nm === 'n' || nm === 's' ? p : x0 + o, z = nm === 'n' || nm === 's' ? z0 + o : p, s = Math.abs(p - g) > GW - 3 ? 0.6 + R() * 0.9 : 0.3 + R() * 0.3; rub.push([x, H(x, z), z, R() * 6, s * 1.6, s * 0.6, s * 1.3]); }
+      }
+      for (let dd = 0; dd < L - 1; dd += 300) { const x = x0 + ux * dd, z = z0 + uz * dd; if (gapAt(x, z) > GW + 12) towers.push([x, z]); }
+    }
     const pan = new THREE.BoxGeometry(SL - 0.12, 6, 0.45); pan.translate(0, 3.6, 0); const ft = new THREE.BoxGeometry(SL - 0.12, 0.6, 1.6); ft.translate(0, 0.3, 0);
-    const mC = new THREE.MeshStandardMaterial({ color: 0xa29d92, roughness: 0.95 });
-    for (const g of [pan, ft]) inst(g, mC, slabs, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.set(1, t[4], 1); });
-    const top = BASE_Y + 7;
-    boxes.push({ x: 0, z: -WZ, hx: WX + 1, hz: 1, y0: -5, y1: top }, { x: 0, z: WZ, hx: WX + 1, hz: 1, y0: -5, y1: top }, { x: -WX, z: 0, hx: 1, hz: WZ + 1, y0: -5, y1: top }, { x: WX, z: 0, hx: 1, hz: WZ + 1, y0: -5, y1: top });
+    const mC = new THREE.MeshStandardMaterial({ color: 0xa29d92, roughness: 0.95 }), mB = new THREE.MeshStandardMaterial({ color: 0x8f897e, roughness: 1, flatShading: true });
+    const sl = t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(t[6], t[3], t[5], 'YXZ'); dummy.scale.set(1, t[4], 1); };
+    for (const g of [pan, ft]) { inst(g, mC, slabs, sl); inst(g, mB, broken, sl); }
+    inst(pan, mB, fallen, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(Math.PI / 2, t[3], 0, 'YXZ'); dummy.scale.set(1, 1, 1); dummy.position.y -= 3.6 * 0; });
+    dummy.rotation.order = 'XYZ';
     const mT = new THREE.MeshStandardMaterial({ color: 0x6b665e, roughness: 0.9 }), leg = new THREE.BoxGeometry(0.3, 12, 0.3), cab = new THREE.BoxGeometry(4.4, 2.6, 4.4), roof = new THREE.BoxGeometry(5.2, 0.4, 5.2);
     const legs = [], cabs = [], roofs = [];
     for (const [x, z] of towers) { const y = H(x, z); for (const [lx, lz] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) legs.push([x + lx, y + 6, z + lz]); cabs.push([x, y + 13.3, z]); roofs.push([x, y + 14.9, z]); boxes.push({ x, z, hx: 2.4, hz: 2.4, y0: -5, y1: y + 15 }); }
     const at = t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, 0, 0); dummy.scale.setScalar(1); };
     inst(leg, mT, legs, at); inst(cab, mT, cabs, at); inst(roof, mT, roofs, at);
   }
+  inst(new THREE.DodecahedronGeometry(1, 0), new THREE.MeshStandardMaterial({ color: 0x8a8579, roughness: 1, flatShading: true }), rub, t => { dummy.position.set(t[0], t[1], t[2]); dummy.rotation.set(0, t[3], 0); dummy.scale.set(t[4], t[5], t[6]); }, false);
   ruinsModels(group);
 }
 // the house models: full detail (models/ruins.glb) and a plain low-poly version for far away (models/ruins_lo.glb)
@@ -4679,6 +4686,8 @@ function ruinsMinimap(c) {
   for (const [x, z, hx, hz] of RUINS_C.foot) { const [a, b] = mmP(x - hx, z - hz), [d, e] = mmP(x + hx, z + hz); c.fillRect(a, b, Math.max(1, d - a), Math.max(1, e - b)); }
   c.strokeStyle = 'rgba(200,196,186,.9)'; c.lineWidth = 2;
   const [a, b] = mmP(-RUINS_C.WX, -RUINS_C.WZ), [d, e] = mmP(RUINS_C.WX, RUINS_C.WZ); c.strokeRect(a, b, d - a, e - b);
+  c.fillStyle = 'rgb(124,120,112)';                       // the gaps in the wall
+  for (const [sd, g] of RUIN_GAPS) { const ns = sd === 'n' || sd === 's', [px, py] = mmP(ns ? g : (sd === 'e' ? RUINS_C.WX : -RUINS_C.WX), ns ? (sd === 's' ? RUINS_C.WZ : -RUINS_C.WZ) : g); c.fillRect(px - 3, py - 3, 6, 6); }
 }
 function setupTowns(group, seed) {
   const st = { group, pieces: [], done: false };
@@ -5729,6 +5738,7 @@ function blocked(x, z, r, self) {
     const dn = Math.hypot(x - o.pos.x, z - o.pos.z);
     if (dn < r + rr && !(sp && dn > Math.hypot(cx - o.pos.x, cz - o.pos.z) + 1e-3)) return true;
   }
+  if (MAP_ID === 'ruins') return Math.abs(x) > RUINS_C.WX + 50 || Math.abs(z) > RUINS_C.WZ + 50;   // «Руины»: the edge is 50 m outside the wall
   return Math.abs(x) > MAP_X - 60 || z < -MAP_Z + 60 || z > MAP_Z;
 }
 // gravity on slopes for ground machines: going uphill costs speed, downhill adds it; on a slope steeper
@@ -6411,6 +6421,12 @@ const ZONE = { X: MAP_X + 1160, Z: MAP_Z + 1160, WARN: 160 };   // the warning a
 function zoneWall(v) {
   if ((MAP_ID !== 'canyon' && MAP_ID !== 'ruins') || !v || !v.alive) return false;
   const ax = Math.abs(v.pos.x), az = Math.abs(v.pos.z), air = v.type === 'plane' || v.type === 'drone';
+  if (MAP_ID === 'ruins' && !air) {        // on the ground: 50 m past the wall and no further
+    const LX = RUINS_C.WX + 50, LZ = RUINS_C.WZ + 50;
+    if (ax > LX) { v.pos.x = Math.sign(v.pos.x) * LX; v.speed = 0; }
+    if (az > LZ) { v.pos.z = Math.sign(v.pos.z) * LZ; v.speed = 0; }
+    return ax > LX - 20 || az > LZ - 20;
+  }
   if (ax > ZONE.X) { v.pos.x = Math.sign(v.pos.x) * ZONE.X; if (air) { if (Math.sin(v.h) * v.pos.x > 0) v.h = -v.h; } else v.speed = 0; if (v.vel) v.vel.x = 0; if (v.vx != null) v.vx = 0; }
   if (az > ZONE.Z) { v.pos.z = Math.sign(v.pos.z) * ZONE.Z; if (air) { if (Math.cos(v.h) * v.pos.z > 0) v.h = Math.PI - v.h; } else v.speed = 0; if (v.vel) v.vel.z = 0; if (v.vz != null) v.vz = 0; }
   return ax > ZONE.X - ZONE.WARN || az > ZONE.Z - ZONE.WARN;
@@ -8230,7 +8246,7 @@ function buildMinimapBase() {
     else if (MAP_ID === 'storm') { const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, hh / 520); img.data[i] = Math.max(20, Math.min(160, 62 + k * 50 + sl * 30)); img.data[i + 1] = Math.max(24, Math.min(170, 78 + k * 40 + sl * 30)); img.data[i + 2] = Math.max(20, Math.min(160, 56 + k * 55 + sl * 30)); }
     else if (MAP_ID === 'ruins') {   // streets and squares light, rubble a little darker; hills beyond the wall
       const e = 2 * MMX / MMW, sl = (H(wx + e, wz - e) - hh) / e, k = Math.min(1, Math.max(0, (hh - 12) / 120));
-      const v0 = Math.max(Math.abs(wx) - RUINS_C.WX, Math.abs(wz) - RUINS_C.WZ) > 0 ? 122 - k * 30 + sl * 40 : ruinClear(wx, wz, 8) ? 150 : ruinStreet(wx, wz) ? 132 : 116;
+      const v0 = Math.max(Math.abs(wx) - RUINS_C.WX, Math.abs(wz) - RUINS_C.WZ) > 0 ? 122 - k * 30 + sl * 40 : ruinClear(wx, wz, 8) ? 150 : ruinStreet(wx, wz) ? 132 : 126;
       img.data[i] = v0 + 4; img.data[i + 1] = v0; img.data[i + 2] = v0 - 8;
     }
     else if (MAP_ID === 'canyon') {   // sand, red-brown mesas lit from the north-west
