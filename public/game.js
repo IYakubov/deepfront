@@ -27,20 +27,24 @@ const rwyZ = team => afZ(team, RWY.z);
 const sideTeam = x => (x < 0 ? 0 : 1);
 // E-shaped aircraft apron beside each runway: a spine parallel to the runway and three arms running up to it.
 // u = distance from the runway centre line, negative on the apron side (mirrored with the airfield)
-const APRON = { x0: 1035, x1: 1190, u0: -128, u1: -30, spine: [-128, -116], arms: [[1170, 22], [1110, 42], [1050, 22]] };
-const apronU = (x, z) => { const t = sideTeam(x); return (z - rwyZ(t)) * (afZ(t, 0) !== 0 ? -1 : 1); };
-const apronFlat = (x, z) => { const ax = Math.abs(x), u = apronU(x, z); return 1 - smooth(10, 60, Math.max(APRON.x0 - ax, ax - APRON.x1, APRON.u0 - u, u - APRON.u1, 0)); };
+const APRON = { x0: 975, x1: 1190, u0: -128, u1: -30, spine: [-128, -116], arms: [[1170, 22], [1110, 42], [1050, 22], [990, 26]] };
+// the UAV's concrete shelter on the fourth apron arm: closed at the back and sides, open towards the runway
 // concrete shelters over the parked aircraft (not the helicopters): closed back and sides, open towards the runway
 const SHELTERS = [
+  { x: 990, z: -347, R: 12.5, H: 7.5, L: 18 },        // the UAV
   { x: 1170, z: -345, R: 10.5, H: 8.5, L: 24 },       // jets
   { x: 1050, z: -345, R: 10.5, H: 8.5, L: 24 },
   { x: 1110, z: -345, R: 21.5, H: 8.5, L: 20 },       // the B-2
 ];
+const UAV_SHELTER = SHELTERS[0];
 function shelterOf(team, S) { const z = afZ(team, S.z); return { x: teamX(team, -S.x), z, dir: Math.sign(rwyZ(team) - z) || 1 }; }
+function uavShelter(team) { return shelterOf(team, UAV_SHELTER); }
 // covers: shelters and caves; a machine inside one is hurt only by a blast inside it (through the open side)
 let COVERS = [];
 const inCover = (c, x, z, y, m) => Math.abs(x - c.x) < c.hx - m && Math.abs(z - c.z) < c.hz - m && (y === null || y < c.top - 0.5);
 function coverOf(v) { for (const c of COVERS) if (inCover(c, v.pos.x, v.pos.z, null, 0) && v.pos.y < c.top) return c; return null; }
+const apronU = (x, z) => { const t = sideTeam(x); return (z - rwyZ(t)) * (afZ(t, 0) !== 0 ? -1 : 1); };
+const apronFlat = (x, z) => { const ax = Math.abs(x), u = apronU(x, z); return 1 - smooth(10, 60, Math.max(APRON.x0 - ax, ax - APRON.x1, APRON.u0 - u, u - APRON.u1, 0)); };
 const PORT = [{ x: -1200, z: 520 }, { x: 1200, z: 520 }];
 const SAMS = [[-1010, -110], [-1300, 330], [-1450, -60]];   // team 0, team 1 mirrored
 const HP = { tank: 120, jeep: 50, plane: 70, ship: 260, gunner: 40, icbm: 90, drone: 8, soldier: 30, moto: 35 };
@@ -51,7 +55,7 @@ const TYPE_ICON = { tank: '▣', jeep: '◆', plane: '✈', ship: '⛴', gunner:
 const TEAM_COL = [0x6f7d40, 0x3f6283];
 const TEAM_CSS = ['#a9b86a', '#7fa6c9'];
 // collision / hit boxes in local space [hx, y0, y1, hz]
-const HITBOX = { kv2: [1.66, 0, 3.3, 3.45], heli: [2.2, -1.9, 2.6, 7.0], tank: [1.7, 0, 2.7, 3.7], jeep: [1.35, 0.2, 2.6, 2.3], plane: [6.6, -1.2, 2.6, 9.5], ship: [3.2, -2, 10, 24], gunner: [1.7, 0, 2.2, 1.7], icbm: [2.05, 0, 4.3, 11], drone: [0.7, -0.35, 0.5, 0.7], soldier: [0.42, 0, 1.85, 0.42], moto: [1.05, 0, 1.7, 1.6], harley: [0.55, 0, 1.75, 1.2], b2: [17.5, -0.8, 2.2, 7.2], l9: [1.0, 0.15, 2.3, 2.6] };
+const HITBOX = { kv2: [1.66, 0, 3.3, 3.45], uav: [8.5, -1.9, 0.9, 5.5], heli: [2.2, -1.9, 2.6, 7.0], tank: [1.7, 0, 2.7, 3.7], jeep: [1.35, 0.2, 2.6, 2.3], plane: [6.6, -1.2, 2.6, 9.5], ship: [3.2, -2, 10, 24], gunner: [1.7, 0, 2.2, 1.7], icbm: [2.05, 0, 4.3, 11], drone: [0.7, -0.35, 0.5, 0.7], soldier: [0.42, 0, 1.85, 0.42], moto: [1.05, 0, 1.7, 1.6], harley: [0.55, 0, 1.75, 1.2], b2: [17.5, -0.8, 2.2, 7.2], l9: [1.0, 0.15, 2.3, 2.6] };
 // damage per weapon against each vehicle type
 const DMG = {
   shell: { tank: 30, jeep: 50, plane: 45, ship: 24, gunner: 40, soldier: 60, moto: 45 },
@@ -904,7 +908,7 @@ let roadZ = VALLEY_ROAD;
 // fixed town sites (the terrain is flattened under them; the same every match)
 const TOWN_PADS = TOWN_PADS_INIT();
 const inPad = (x, z, m = 0) => TOWN_PADS.some(p => Math.abs(x - p.x) < p.hx + m && Math.abs(z - p.z) < p.hz + m);
-const onBasePad = (x, z) => BASES.some(b => Math.hypot(x - b.x, z - b.z) < BASE_R + 15) || nearHelipad(x, z, 22) || (Math.abs(x) > RWY.x0 - 50 && Math.abs(z - rwyZ(sideTeam(x))) < RWY.w + 25);
+const onBasePad = (x, z) => BASES.some(b => Math.hypot(x - b.x, z - b.z) < BASE_R + 15) || nearHelipad(x, z, 22) || (Math.abs(x) > RWY.x0 - 50 && Math.abs(z - rwyZ(sideTeam(x))) < RWY.w + 25) || (Math.abs(x) > APRON.x0 - 70 && Math.abs(x) < APRON.x1 + 70 && apronFlat(x, z) > 0.9);
 
 function buildWorld(seed) {
   if (world) { scene.remove(world.group); world.group.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
@@ -1237,7 +1241,7 @@ function buildWorld(seed) {
         covers.push({ x: sh.x, z: sh.z, hx: S.R, hz: L2, top: BASE_Y + S.H });
       }
     }
-    // taxiway to the base
+    // taxiway to the base (caves are built once, after both bases — see below)
     const tw = new THREE.Mesh(ruinUV(new THREE.PlaneGeometry(18, 200), 18, 200), RUINS ? mRuinC : new THREE.MeshStandardMaterial({ color: 0x55585a, roughness: .95, polygonOffset: true, polygonOffsetFactor: -2 }));
     tw.rotation.x = -Math.PI / 2; tw.position.set(bx - sx * 60, BASE_Y + 0.04, afZ(team, -130)); tw.receiveShadow = true; if (!RUINS) group.add(tw);
     if (RUINS) for (const [cx, cz, w, d] of [[bx, bz + 20, 420, 420], [teamX(team, -1275), -235, 190, 230]]) {    // the base square, the ground by the hangars
@@ -1544,15 +1548,15 @@ function buildWorld(seed) {
   instance(new THREE.SphereGeometry(0.3, 6, 4), new THREE.MeshBasicMaterial({ color: 0x9fd8ff }), PR.rl, false);
   instance(new THREE.CylinderGeometry(0.14, 0.2, 8, 5), mWood, PR.pole);
   instance(new THREE.BoxGeometry(2.6, 0.14, 0.14), mWood, PR.pole.map(e => [e[0], e[1] + 3.3, e[2], 0, 1]), false);
-  instance(new THREE.IcosahedronGeometry(1.5, 0), camFade(M(ICEMAP ? 0x55684f : 0x5a6e38, { roughness: 1 }), 3, 9), PR.bush, true, 0.75);
-  instance(new THREE.DodecahedronGeometry(1, 0), M(MARSMAP ? 0x7a4a32 : 0x7c7a72, { roughness: 1 }), PR.rock, true, 0.7);
+  instance(new THREE.IcosahedronGeometry(1.5, 0), camFade(M(ICEMAP ? 0x55684f : CANYON ? 0x8a7f48 : 0x5a6e38, { roughness: 1 }), 3, 9), PR.bush, true, 0.75);
+  instance(new THREE.DodecahedronGeometry(1, 0), M(MARSMAP ? 0x7a4a32 : CANYON ? 0x9a5634 : 0x7c7a72, { roughness: 1 }), PR.rock, true, 0.7);
   instance(new THREE.CylinderGeometry(1.1, 1.1, 1.5, 10), M(0xc9b060, { roughness: 1 }), PR.hay);
   const cl = instance(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ color: STORM ? 0x30353c : 0xd9dcde, emissive: STORM ? 0x0b0d10 : 0x6a6e72, fog: true, transparent: true, opacity: .9, depthWrite: false }), PR.cloud, false, 0.32);
   if (cl) cl.frustumCulled = false;
 
   compact(group, new Set([...world_radars, ...samSites.map(q => q.rad), ...samSites.map(q => q.turn), ...hangarsW.map(q => q.roof), ...decks]));
   scene.add(group);
-  world = { group, boxes, trees, samSites, seed, map: MAP_ID, boxGrid: new Map(), hangars: hangarsW, covers }; COVERS = covers;
+  world = { group, boxes, trees, samSites, seed, map: MAP_ID, boxGrid: new Map(), hangars: hangarsW, clouds: [...decks, cl].filter(Boolean), covers }; COVERS = covers;
   if (!RUINS) RUINS_C.hi = [];
   stormSetup();
   for (const b of boxes) gridAddBox(b);
@@ -2366,7 +2370,7 @@ function whenModels(fn) { if (modelsDone) fn(); else modelWaiters.push(fn); }
 {
   const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
   const names = ['tank', 'jet', 'ship', 'jeep', 'drone', 'soldier', 'tree2', 'tank_lo', 'jet_lo', 'ship_lo', 'jeep_lo', 'drone_lo',
-    'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'shell', 'heli', 'heli_lo', 'dog', 'dino', 'goose', 'kv2'];
+    'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'shell', 'heli', 'heli_lo', 'dog', 'dino', 'goose', 'uav', 'kv2'];
   let left = names.length;
   const prog = Object.fromEntries(names.map(n => [n, 0]));
   const showProg = () => { const k = Object.values(prog).reduce((a, b) => a + b, 0) / names.length; loadingUI(k * 0.9, 'ЗАГРУЗКА ' + Math.round(k * 90) + '%'); };
@@ -2397,7 +2401,7 @@ function loadingUI(k, text) {
 const _wsc = new THREE.Vector4();
 function warmup() {
   const tmp = new THREE.Group(); scene.add(tmp);
-  [['tank'], ['jeep'], ['plane'], ['ship'], ['gunner'], ['drone'], ['soldier'], ['moto'], ['plane', 'b2'], ['plane', 'heli'], ['jeep', 'l9'], ['moto', 'harley'], ['tank', 'kv2']].forEach(([t, skin], i) => {
+  [['tank'], ['jeep'], ['plane'], ['ship'], ['gunner'], ['drone'], ['soldier'], ['moto'], ['plane', 'b2'], ['plane', 'heli'], ['jeep', 'l9'], ['moto', 'harley'], ['plane', 'uav'], ['tank', 'kv2']].forEach(([t, skin], i) => {
     const vis = buildVis(t, i % 2, 1); vis.skin = skin || null; addDetail(t, vis, TEAM_COL[i % 2]); if (t !== 'tank') compact(vis.g, visRefs(vis)); realism(vis.g); dressVis(t, vis, TEAM_COL[i % 2]);
     vis.g.position.set(camera.position.x + (i - 6) * 30, 0, camera.position.z - 200); tmp.add(vis.g);
   });
@@ -2797,7 +2801,7 @@ function dressVis(type, vis, color) {
   let key = vis.skin && DRESS[vis.skin] && MODELS[vis.skin] ? vis.skin : type;
   if (MAP_ID === 'mars' && !vis.skin && type === 'plane' && MODELS.sdrone) key = 'splane';       // Mars: spaceships and space drones
   if (MAP_ID === 'mars' && type === 'drone' && MODELS.sship) key = 'sdrone';
-  const name = { tank: 'tank', plane: 'jet', ship: 'ship', jeep: 'jeep', icbm: 'topol', drone: 'drone', gunner: 'soldier', soldier: 'soldier', moto: 'moto', l9: 'l9', harley: 'harley', b2: 'b2', heli: 'heli', kv2: 'kv2', splane: 'sdrone', sdrone: 'sship' }[key];
+  const name = { tank: 'tank', plane: 'jet', ship: 'ship', jeep: 'jeep', icbm: 'topol', drone: 'drone', gunner: 'soldier', soldier: 'soldier', moto: 'moto', l9: 'l9', harley: 'harley', b2: 'b2', heli: 'heli', uav: 'uav', kv2: 'kv2', splane: 'sdrone', sdrone: 'sship' }[key];
   if (!MODELS[name]) return;
   atOrigin(vis.g, () => { DRESS[key](vis, color); if (MAP_ID === 'mars') marsHelmets(vis); bakeLo(vis); });
   vis.model = true;
@@ -3369,6 +3373,38 @@ const B2 = {
   TAKEOFF: 62, THRUST: 11, VMIN: 45, VCRUISE: 50, VBOOST: 80, TURN: 0.55,
 };
 const isB2 = v => !!v && v.skin === 'b2';
+const isUav = v => !!v && v.skin === 'uav';
+// the reconnaissance UAV (an MQ-9-like drone, 11 m long, 17 m span): white-grey paint, no weapons, no afterburner
+DRESS.uav = function (v, col) {
+  const g = v.g;
+  const holder = fitModel('uav', { len: 11, y: -1.9 });
+  if (!holder) return;
+  hideProc(g, []);
+  g.add(holder); g.updateMatrixWorld(true); v.mats = ownMats(holder, col, 0.04);
+  // landing gear: the wheels and legs under the fuselage, folded away in the air (the tail fins stay)
+  // the pusher propeller at the very tail: cut out and hung on its own hub so it can turn
+  const zMin = new THREE.Box3().setFromObject(holder).min.z;
+  const body0 = []; holder.traverse(o => { if (o.isMesh) body0.push(o); });
+  const propParts = [];
+  for (const m of body0) { const parts = splitMesh(m, p => p.z < zMin + 0.7 ? 'prop' : 'body'); if (parts.prop) propParts.push(parts.prop); }
+  if (propParts.length) {
+    const pb = new THREE.Box3(); for (const p of propParts) pb.expandByObject(p);
+    const hub = new THREE.Group(); hub.position.set((pb.min.x + pb.max.x) / 2, (pb.min.y + pb.max.y) / 2, (pb.min.z + pb.max.z) / 2); g.add(hub); g.updateMatrixWorld(true);
+    for (const p of propParts) hub.attach(p);
+    // a faint blur disc, seen when it turns fast
+    const R = Math.max(pb.max.x - pb.min.x, pb.max.y - pb.min.y) / 2;
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(R, 28), new THREE.MeshBasicMaterial({ color: 0xc9cbc8, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    disc.position.copy(hub.position); g.add(disc);
+    v.prop = hub; v.propDisc = disc;
+  }
+  const body = []; holder.traverse(o => { if (o.isMesh) body.push(o); });
+  const gearParts = [];
+  for (const m of body) { const parts = splitMesh(m, p => p.y < -1.2 && p.z > -2.2 ? 'gear' : 'body'); if (parts.gear) gearParts.push(parts.gear); }
+  const gear = new THREE.Group(); g.add(gear); for (const p of gearParts) gear.attach(p);
+  v.gear = gear;
+  v.flame.visible = v.core.visible = false; v.noFlame = true;
+  mergeStatic(holder); mergeStatic(gear);
+};
 DRESS.b2 = function (v, col) {
   const g = v.g;
   const holder = fitModel('b2', { len: 4.66 * B2.S, rotY: Math.PI, y: -1.9 }), lo = fitLike(holder, 'b2_lo');
@@ -4901,6 +4937,12 @@ function updateRemote(v, dt, now) {
 const _q = new THREE.Quaternion();
 function updateVis(v, dt) {
   const g = v.vis.g;
+  if (v.vis.prop) {                                          // the UAV's propeller: spins up when it moves or flies
+    const vis = v.vis, on = v.air || Math.abs(v.speed || 0) > 0.5 || (v.order && v.order.phase && v.order.phase !== 'done');
+    vis.rpm = (vis.rpm || 0) + ((on ? 1 : 0) - (vis.rpm || 0)) * Math.min(1, dt * (on ? 0.9 : 0.4));
+    vis.prop.rotation.z += dt * 38 * vis.rpm;
+    vis.propDisc.material.opacity = Math.max(0, vis.rpm - 0.4) * 0.28;
+  }
   g.position.copy(v.pos);
   if (v.type === 'ship') g.position.y = Math.sin(performance.now() / 900 + v.n) * 0.25;
   g.rotation.set(-v.p, v.type === 'soldier' && !v.dead ? v.aimYaw : v.h, v.r);
@@ -5287,7 +5329,7 @@ function updateShots(dt) {
     } else if (s.vmax) { if (s.vel.length() < s.vmax) s.vel.setLength(Math.min(s.vmax, s.vel.length() + 320 * dt)); s.offY *= Math.exp(-5 * dt); }
     const tvv = s.tv ? vehicles.get(s.tv) : null;
     const hom = s.k === 'rocket' || s.k === 'hellfire' || s.hm;                                  // jet missiles and a ship's locked salvo hunt their target
-    const droneT = !!tvv && tvv.type === 'drone' && hom;                   // a locked FPV drone: the rocket hunts it down
+    const droneT = !!tvv && (tvv.type === 'drone' || isUav(tvv)) && hom;   // a locked FPV drone or UAV: the rocket hunts it down
     if (tvv && tvv.alive && !(hom && s.age > (s.hm ? 8 : 7) && !droneT)) { (s.target || (s.target = new THREE.Vector3())).copy(tvv.pos); s.target.y += tvv.type === 'ship' ? 4 : droneT ? 0 : 1.2; }
     else if (s.tv) { s.tv = null; if (hom) s.target = null; }
     if (s.target && !(s.drop > 0)) {
@@ -5379,7 +5421,7 @@ const samGeo = new THREE.CylinderGeometry(0.25, 0.25, 3.2, 6); samGeo.rotateX(Ma
 function updateSamSites(dt, now) {
   if (!world) return;
   const me_ = myVehicle();
-  const flyer = o => o && o.type === 'plane' && o.air && o.alive && !o.dead && !isB2(o);   // the B-2 is invisible to ПВО radar
+  const flyer = o => o && o.type === 'plane' && o.air && o.alive && !o.dead && !isB2(o) && !isUav(o);   // the B-2 and the UAV are invisible to ПВО radar
   const mine = flyer(me_) ? me_ : null;
   // this browser runs the ПВО against its own aircraft and against the bot aircraft it flies
   const cands = []; if (mine) cands.push(mine);
@@ -5577,14 +5619,26 @@ addEventListener('keydown', e => {
   keys[e.code] = true;
   if (e.code === 'Tab') { e.preventDefault(); $('board').classList.add('on'); renderBoard(); }
   if (e.code === 'KeyM') audio.toggle();
+  if (e.code === 'KeyV') { toggleUavView(); return; }
+  if (e.code === 'Escape' && uavCam) { toggleUavView(); return; }
+  if (e.code === 'KeyT' && uavCam) { uavTKey = { had: !!(uavTrack && uavTrack.uav === uavCam.vid), clicked: false }; return; }
+  if (e.code === 'KeyN' && uavCam) { uavNeg = !uavNeg; document.body.classList.toggle('neg', uavNeg); audio.tone(520, 0.04, 0.04); return; }
   if (e.code === 'Enter') { e.preventDefault(); openChat(); }
   if (e.code === 'KeyG' && mode === 'cmd') setStrat(!stratOn);
   if (e.code === 'Escape' && mode === 'cmd' && stratSel.size) { stratSel.clear(); renderCmdList(); return; }
   if (e.code === 'Escape' && mode === 'cmd') { $('pLobbyBtn').style.display = isHost() ? '' : 'none'; showScreen($('pause').classList.contains('on') ? null : 'pause'); }
   const v = myVehicle();
+  // P from anywhere (on foot, in any machine, commander view): the team's UAV takes off and patrols on its own;
+  // P again while it patrols: it comes home and lands
+  if (e.code === 'KeyP' && !(mode === 'drive' && v && (isUav(v) || (v.skin === 'l9' && !mySeat)))) {
+    const u = [...vehicles.values()].find(q => isUav(q) && q.team === myTeam() && q.alive && !q.dead);
+    if (!u) logMsg('БПЛА нет'); else uavOrder(u, u.order && u.order.uav && u.order.mode === 'patrol' && u.order.phase !== 'done' ? 'home' : 'patrol');
+  }
   if (mode === 'drive' && v && v.alive) {
     if (e.code === 'KeyX') leaveVehicle(true);
     if (e.code === 'KeyP' && v.skin === 'l9' && !mySeat && !apPick) openApMap(v);
+    if (isUav(v) && e.code === 'KeyP') { socket.emit('exit'); goCommander(v); uavOrder(v, 'patrol'); }
+    if (isUav(v) && e.code === 'KeyH') { socket.emit('exit'); goCommander(v); uavOrder(v, 'home'); }
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && v.type === 'tank') sniper = !sniper;
     if (v.type === 'ship') {
       if (e.code === 'KeyW' || e.code === 'ArrowUp') v.tel = Math.min(SHIP_TEL.length - 1, v.tel + 1);
@@ -5595,19 +5649,21 @@ addEventListener('keydown', e => {
     if ((e.code === 'Space' || e.code === 'KeyB') && v.type === 'plane') { e.preventDefault(); if (!isHeli(v)) dropBomb(); }
   }
 });
-addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'Tab') $('board').classList.remove('on'); if (e.code === 'KeyQ') mouseAlt = false; });
+addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyT' && uavTKey) { if (uavTKey.had && !uavTKey.clicked) { uavTrack = null; audio.tone(440, 0.05, 0.04); } uavTKey = null; } if (e.code === 'Tab') $('board').classList.remove('on'); if (e.code === 'KeyQ') mouseAlt = false; });
 function openChat() { chatOpen = true; const c = $('chatin'); c.style.display = 'block'; c.value = ''; quietUnlock = true; document.exitPointerLock && document.exitPointerLock(); setTimeout(() => c.focus(), 0); }
 function closeChat() { chatOpen = false; const c = $('chatin'); c.style.display = 'none'; c.blur(); if (mode === 'drive') lockPointer(); }
 function lockPointer() { if (MOBILE) { locked = inGame; return; } if (inGame && canvas.requestPointerLock) { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (e) {} } }
 canvas.addEventListener('mousedown', e => {
   if (!inGame) return;
   audio.unlock();
+  if (uavCam && e.button === 0 && uavTKey) { const r = canvas.getBoundingClientRect(), lk = document.pointerLockElement === canvas; if (uavPick(lk ? 0.5 : (e.clientX - r.left) / r.width, lk ? 0.5 : (e.clientY - r.top) / r.height)) uavTKey.clicked = true; return; }
+  if (uavCam) { if (e.button === 2) uavCam.drag = true; if (mode === 'cmd' || e.button === 2) return; }
   if (mode === 'cmd') return cmdMouseDown(e);
   if (!locked) { lockPointer(); return; }
   if (e.button === 0) mouseFire = true;
   if (e.button === 2) { const v = myVehicle(); if (v && v.type === 'tank') sniper = !sniper; else mouseAlt = true; }
 });
-addEventListener('mouseup', e => { if (e.button === 0) mouseFire = false; if (e.button === 2) { mouseAlt = false; cmdDrag = null; } });
+addEventListener('mouseup', e => { if (e.button === 0) mouseFire = false; if (e.button === 2) { mouseAlt = false; cmdDrag = null; if (uavCam) uavCam.drag = false; } });
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
@@ -5617,6 +5673,8 @@ document.addEventListener('pointerlockchange', () => {
   if (locked) showScreen(null);
 });
 addEventListener('mousemove', e => {
+  // the UAV camera: right mouse held turns the camera a little; let go and it swings back
+  if (uavCam && uavCam.drag) { if (Math.abs(e.movementX) < 400 && Math.abs(e.movementY) < 400) { uavCam.ox = Math.max(-0.7, Math.min(0.7, uavCam.ox - e.movementX * 0.0022)); uavCam.oy = Math.max(-0.45, Math.min(0.45, uavCam.oy - e.movementY * 0.0022)); } return; }
   if (mode === 'cmd') return cmdMouseMove(e);
   if (!locked) return;
   const tv0 = myVehicle();
@@ -5949,13 +6007,13 @@ function drivePlane(v, dt, frozen) {
     if (keys.KeyS || keys.ArrowDown) v.thr = Math.max(0, v.thr - 0.6 * dt);
   }
   v.f2 = v.thr;
-  const b2 = isB2(v), TAKEOFF = b2 ? B2.TAKEOFF : 55, space = MAP_ID === 'mars';
+  const b2 = isB2(v), U = isUav(v), TAKEOFF = b2 ? B2.TAKEOFF : U ? UAV.TAKEOFF : 55, space = MAP_ID === 'mars';
   if (space) { if (spaceFlight(v, dt, frozen)) return; }
   else if (!v.air) {
     // on wheels: taxi, take-off roll
     const steer = chatOpen ? 0 : (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
     const braking = (keys.KeyS || keys.ArrowDown) && v.thr <= 0.01;
-    v.speed += (v.thr * (b2 ? B2.THRUST : 16) - v.speed * 0.04 - (braking ? 14 : 0.8) * Math.sign(v.speed)) * dt;
+    v.speed += (v.thr * (b2 ? B2.THRUST : U ? 9 : 16) - v.speed * 0.04 - (braking ? 14 : 0.8) * Math.sign(v.speed)) * dt;
     if (Math.abs(v.speed) < 0.3 && v.thr < 0.01) v.speed = 0;
     v.speed = Math.max(-3, v.speed);
     if (!frozen) {
@@ -5977,20 +6035,20 @@ function drivePlane(v, dt, frozen) {
   } else {
     // flying: chase the mouse-aim direction
     const desH = camYaw, desP = Math.max(-1.2, Math.min(1.2, camPitch));
-    const turnK = Math.max(0.35, Math.min(1, (v.speed - 40) / 70)) * (b2 ? B2.TURN : 1);   // the heavy bomber turns slowly
+    const turnK = U ? 0.6 : Math.max(0.35, Math.min(1, (v.speed - 40) / 70)) * (b2 ? B2.TURN : 1);   // the heavy bomber turns slowly
     const dh = wrap(desH - v.h), dp = desP - v.p;
     let yawRate = Math.max(-1.1 * turnK, Math.min(1.1 * turnK, dh * 2.2));
     const rud = chatOpen ? 0 : (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
     yawRate += rud * 0.4;
     let pitchRate = Math.max(-1 * turnK, Math.min(1 * turnK, dp * 2.2));
-    const vmin = b2 ? B2.VMIN : 48;
+    const vmin = b2 ? B2.VMIN : U ? 30 : 48;
     if (v.speed < vmin) { pitchRate -= (vmin - v.speed) / 10 * 0.8; warnText = 'СВАЛИВАНИЕ — ТЯГУ!'; }
     if (!frozen) { v.h = wrap(v.h + yawRate * dt); v.p = Math.max(-1.25, Math.min(1.25, v.p + pitchRate * dt)); }
     const wantBank = Math.max(-1.2, Math.min(1.2, -yawRate * 1.1 - rud * 0.25));
     v.r += (wantBank - v.r) * (1 - Math.exp(-4 * dt));
-    const target = b2 ? B2.VCRUISE + v.thr * B2.VBOOST : 55 + v.thr * 105;
+    const target = b2 ? B2.VCRUISE + v.thr * B2.VBOOST : U ? 36 + v.thr * 44 : 55 + v.thr * 105;
     v.speed += (target - v.speed) * 0.45 * dt - 28 * Math.sin(v.p) * dt;
-    v.speed = Math.max(30, Math.min(230, v.speed));
+    v.speed = Math.max(U ? 24 : 30, Math.min(U ? 95 : 230, v.speed));
     if (!frozen) v.pos.addScaledVector(fwd(v.h, v.p, _v1), v.speed * dt);
     if (v.pos.y > 1400) v.p = Math.min(v.p, -0.05);
     if (Math.abs(v.pos.x) > MAP_X + 200 || v.pos.z < -MAP_Z - 200 || v.pos.z > MAP_Z + 300) { warnText = 'ВЕРНИТЕСЬ В ЗОНУ БОЯ'; }
@@ -6012,6 +6070,7 @@ function drivePlane(v, dt, frozen) {
     }
   }
   v.f1 = v.air ? 1 : 0;
+  if (U) { audio.engine('b2', 0.25 + v.thr * 0.4, Math.min(1, Math.abs(v.speed) / 90)); return; }   // the UAV carries no weapons
   // guns: along the nose (the B-2 has none: a click drops a stick of bombs instead)
   reload2 = Math.max(0, reload2 - dt);
   if (b2) { if (mouseFire && v.air && !chatOpen && !frozen) dropBomb(); b2Stick(v, dt); }
@@ -6080,7 +6139,7 @@ function drivePlane(v, dt, frozen) {
   else audio.engine(b2 ? 'b2' : 'plane', v.thr, Math.min(1, Math.abs(v.speed) / (b2 ? 130 : 160)));
 }
 function dropBomb() {
-  const v = myVehicle();
+  const v = myVehicle(); if (isUav(v)) return;
   if (!v || v.type !== 'plane' || !v.alive || chatOpen) return;
   if (!v.air) { logMsg('Бомбы сбрасываются только в воздухе'); return; }
   if (v.bombs <= 0) { if (bombCd <= 0) { bombCd = 1; logMsg('Бомб нет — сядьте на своей базе и подождите ' + (isB2(v) ? B2.LOAD_T : 30) + ' с'); audio.tone(220, 0.1, 0.05); } return; }
@@ -6297,7 +6356,7 @@ function driveDrone(v, dt, frozen) {
   else audio.engine('drone', 0.5 + v.thr * 0.5, 0.4 + v.speed / 70);
 }
 function dropFlares() {
-  const v = myVehicle();
+  const v = myVehicle(); if (isUav(v)) return;
   if (!v || !v.air || flares <= 0 || flareCd > 0) return;
   flares--; flareCd = 2;
   socket.emit('flare');
@@ -7268,7 +7327,7 @@ function drawApMap() {
 const ORDER_TYPES = ['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship', 'drone'];
 const stratSel = new Set();
 let stratOn = false, stratGroups = [];
-const orderable = v => !!v && v.alive && !v.dead && v.team === myTeam() && !v.driver && ORDER_TYPES.includes(v.type) && !(v.type === 'plane' && v.air) && !isHeli(v) && !v.spent && (!v.auto || v.auto === myId);
+const orderable = v => !!v && v.alive && !v.dead && v.team === myTeam() && !v.driver && ORDER_TYPES.includes(v.type) && !(v.type === 'plane' && v.air) && !isHeli(v) && !isUav(v) && !v.spent && (!v.auto || v.auto === myId);
 // footprint: width / length in metres (HITBOX: half sizes)
 const foot = v => { const b = (HITBOX[v.skin] || HITBOX[v.type]) || [2, 0, 2, 3]; return [b[0] * 2, b[3] * 2]; };
 const ORDER_SPEED = { tank: 14, jeep: 18, moto: 18, icbm: 10, plane: 9, ship: 9 };
@@ -7538,7 +7597,7 @@ function updateDroneFlights(dt) {
 }
 // every frame, for the groups I lead
 function updateOrders(dt) {
-  updateDroneFlights(dt);
+  updateDroneFlights(dt); updateUavOps(dt);
   for (const g of stratGroups) {
     g.members = g.members.filter(m => m.v.alive && !m.v.dead && m.v.auto === myId && m.v.order === g && m.v.vid !== myVid);
     if (!g.members.length) { g.done = true; continue; }
@@ -7817,8 +7876,8 @@ function updateCmd(dt) {
   } else { tip.style.display = 'none'; canvas.style.cursor = cmdDrag ? 'grabbing' : 'default'; }
 }
 const myTeam = () => { const p = me(); return p ? p.team : 0; };
-const typeName = v => v.skin === 'kv2' ? 'КВ-2' : v.skin === 'heli' ? 'AH-64 Апач' : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type];
-const vName = v => v.skin === 'kv2' ? 'КВ-2 №' + v.n : v.skin === 'heli' ? 'Апач ' + v.n : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type] + ' ' + v.n;
+const typeName = v => v.skin === 'kv2' ? 'КВ-2' : v.skin === 'uav' ? 'БПЛА' : v.skin === 'heli' ? 'AH-64 Апач' : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type];
+const vName = v => v.skin === 'kv2' ? 'КВ-2 №' + v.n : v.skin === 'uav' ? 'БПЛА-' + v.n : v.skin === 'heli' ? 'Апач ' + v.n : v.skin === 'l9' ? 'Li L9' : v.skin === 'harley' ? 'Харлей' : v.skin === 'b2' ? 'B-2 Spirit' : TYPE_NAME[v.type] + ' ' + v.n;
 // can I get in? (a motorcycle also has the gunner's seat in its sidecar)
 const seatFree = v => !v.driver || v.driver === myId || (v.type === 'moto' && v.skin !== 'harley' && (!v.gunner || v.gunner === myId));
 function requestEnter(vid) {
@@ -7843,11 +7902,12 @@ function takeControl(v, seat) {
   camTrans = 1; camTransAt = performance.now(); sniper = false;
   document.body.classList.remove('cmdv');
   $('cmdtip').style.display = 'none'; canvas.style.cursor = '';
-  centerMsg(vName(v).toUpperCase() + (mySeat ? ' · СТРЕЛОК' : ''), mySeat ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.skin === 'l9' ? 'WASD — ехать · мышь и клик — пулемёт · P — автопилот (точка на карте)' : v.skin === 'harley' ? 'WASD — ехать · мышь — прицел · клик — дробовик (после выстрела — прокрутка)' : v.type === 'moto' ? 'WASD — ехать · мышь и клик — пулемёт · второй игрок может сесть стрелком' : v.skin === 'heli' ? 'Мышь — нос и прицел · W — тяга · S — тормоз · A/D — вбок · E — вверх · R — вниз · клик — пушка · Пробел — Hydra · ПКМ/Q — Hellfire' : v.skin === 'b2' ? 'W — тяга · разгон и мышь вверх · клик / B — серия из 16 бомб · ПВО его не видит' : v.type === 'plane' && MAP_ID === 'mars' ? 'W — тяга: вертикальный взлёт · летит за мышью · тяга 0 — плавная посадка' : v.type === 'plane' ? 'W — тяга · разгон и мышь вверх' : v.type === 'gunner' ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.type === 'icbm' ? 'WASD — ехать · остановитесь и ПКМ — наведение ракеты' : v.type === 'drone' ? 'W — взлёт · летит за мышью · взрывается при ударе' : v.type === 'soldier' ? 'WASD — идти · Shift — бег · клик — огонь · ПКМ — прицел · R — перезарядка' : 'Колесо вниз — наверх, к выбору техники', 1500);
+  centerMsg(vName(v).toUpperCase() + (mySeat ? ' · СТРЕЛОК' : ''), mySeat ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : isUav(v) ? 'W — тяга · летит за мышью · V — камера · P — автопатруль · H — на базу · X — отдать автопилоту' : v.skin === 'l9' ? 'WASD — ехать · мышь и клик — пулемёт · P — автопилот (точка на карте)' : v.skin === 'harley' ? 'WASD — ехать · мышь — прицел · клик — дробовик (после выстрела — прокрутка)' : v.type === 'moto' ? 'WASD — ехать · мышь и клик — пулемёт · второй игрок может сесть стрелком' : v.skin === 'heli' ? 'Мышь — нос и прицел · W — тяга · S — тормоз · A/D — вбок · E — вверх · R — вниз · клик — пушка · Пробел — Hydra · ПКМ/Q — Hellfire' : v.skin === 'b2' ? 'W — тяга · разгон и мышь вверх · клик / B — серия из 16 бомб · ПВО его не видит' : v.type === 'plane' && MAP_ID === 'mars' ? 'W — тяга: вертикальный взлёт · летит за мышью · тяга 0 — плавная посадка' : v.type === 'plane' ? 'W — тяга · разгон и мышь вверх' : v.type === 'gunner' ? 'Мышь — прицел · клик — огонь · колесо вниз — выйти' : v.type === 'icbm' ? 'WASD — ехать · остановитесь и ПКМ — наведение ракеты' : v.type === 'drone' ? 'W — взлёт · летит за мышью · взрывается при ударе' : v.type === 'soldier' ? 'WASD — идти · Shift — бег · клик — огонь · ПКМ — прицел · R — перезарядка' : 'Колесо вниз — наверх, к выбору техники', 1500);
   lockPointer();
 }
 function leaveVehicle(force) {
   const v = myVehicle();
+  if (isUav(v) && v.alive) { socket.emit('exit'); goCommander(v); uavOrder(v, v.air ? 'patrol' : null); return; }
   if (v && (v.type === 'plane' || v.type === 'drone') && v.air && v.alive) { if (!force) return; crashMine(v, 'abandon'); }
   if (v) v.tmode = false;
   socket.emit('exit');
@@ -7871,15 +7931,289 @@ function renderCmdList() {
   const rows = room.vehicles.filter(d => d.team === team).map(d => {
     const v = vehicles.get(d.vid);
     const vv = vehicles.get(d.vid);
-    const st = !d.alive ? 'уничтожен' : d.spent ? 'ракет нет · вне игры' : vv && vv.order ? 'приказ: движение строем' : d.auto ? 'автопилот' + (d.auto === myId ? '' : ' · ' + nameOf(d.auto)) : d.driver ? (d.driver === myId ? 'вы' : nameOf(d.driver)) : 'свободен';
+    const st = !d.alive ? 'уничтожен' : d.spent ? 'ракет нет · вне игры' : vv && isUav(vv) && vv.order && vv.order.uav ? (vv.order.mode === 'home' ? 'возвращается на базу' : 'патрулирует') + (d.auto && d.auto !== myId ? ' · ' + nameOf(d.auto) : '') : vv && vv.order ? 'приказ: движение строем' : d.auto ? 'автопилот' + (d.auto === myId ? '' : ' · ' + nameOf(d.auto)) : d.driver ? (d.driver === myId ? 'вы' : nameOf(d.driver)) : 'свободен';
     const off = !d.alive || !seatFree(d);
-    return `<div class="vr ${off ? 'off' : ''} ${d.driver === myId ? 'mine' : ''} ${stratSel.has(d.vid) ? 'sel' : ''}" data-v="${d.vid}"><span class="ic">${TYPE_ICON[d.type]}</span><span class="nm">${vName(d)}<br><span class="st">${st}</span></span><span class="hb"><i style="width:${Math.round(d.hp / d.max * 100)}%"></i></span></div>`;
+    const ub = d.skin === 'uav' && d.alive ? `<span class="ub"><button data-u="patrol" title="Взлететь и патрулировать над картой">ПАТРУЛЬ</button><button data-u="home" title="Вернуться и сесть на базе">НА БАЗУ</button><button data-u="view" title="Вид с камеры БПЛА">V</button></span>` : '';
+    return `<div class="vr ${off ? 'off' : ''} ${d.driver === myId ? 'mine' : ''} ${stratSel.has(d.vid) ? 'sel' : ''}" data-v="${d.vid}"><span class="ic">${d.skin === 'uav' ? '⌖' : TYPE_ICON[d.type]}</span><span class="nm">${vName(d)}<br><span class="st">${st}</span>${ub}</span><span class="hb"><i style="width:${Math.round(d.hp / d.max * 100)}%"></i></span></div>`;
   }).join('');
   $('cmdlist').innerHTML = rows;
   $('cmdlist').querySelectorAll('.vr').forEach(el => {
-    el.onclick = e => { const v = vehicles.get(el.dataset.v); if ((e.ctrlKey || e.metaKey || stratOn) && v) stratClickVehicle(v, e.ctrlKey || e.metaKey); else requestEnter(el.dataset.v); };
+    el.onclick = e => {
+      const v = vehicles.get(el.dataset.v), ub = e.target.closest && e.target.closest('[data-u]');
+      if (ub && v) { e.stopPropagation(); const a = ub.dataset.u; if (a === 'view') toggleUavView(v); else uavOrder(v, a); return; }
+      if ((e.ctrlKey || e.metaKey || stratOn) && v) stratClickVehicle(v, e.ctrlKey || e.metaKey); else requestEnter(el.dataset.v);
+    };
     el.onmouseenter = () => { const v = vehicles.get(el.dataset.v); if (v && v.alive) cmdCenterOn(v.pos.x, v.pos.z + 40); };
   });
+}
+
+// ═══════════ UAV ═══════════
+// The reconnaissance UAV: on an order it taxis to the runway, takes off and patrols over the map high up
+// (ПВО doesn't see it; an aircraft's radar does, and its rockets can bring it down), or comes back, lands and
+// taxis to its place. Any player of the side can order it, or take it over and fly it by hand. V opens its camera:
+// greyscale, enemy machines glowing white, no names or health bars, the view drifting slowly as it flies.
+const UAV = { TAKEOFF: 36, CRUISE: 52, ALT: 1250, CLEAR: 260, RX: 1150, RZ: 520, Z0: -100 };
+const uavOps = new Map();
+function uavRunway(team) {
+  const inward = team ? -1 : 1;                                  // towards the middle of the map
+  return { z: rwyZ(team), inward, farX: -inward * (RWY.x1 - 25), innerX: -inward * (RWY.x0 + 40), upH: Math.atan2(inward, 0), downH: Math.atan2(-inward, 0) };
+}
+function uavOrder(v, mode) {
+  if (!mode || !v || !v.alive || v.dead || v.team !== myTeam()) return;
+  if (v.driver && v.driver !== myId) { logMsg(vName(v) + ' ведёт ' + nameOf(v.driver)); return; }
+  socket.emit('order', [v.vid]);
+  v.auto = myId; v.driver = null; v.ai = null;
+  const op = { uav: true, v, mode, phase: v.air ? 'fly' : mode === 'home' ? 'taxiHome' : 'taxi', sendT: 0 };
+  v.order = op; uavOps.set(v.vid, op);
+  logMsg(vName(v) + ': ' + (mode === 'home' ? 'возврат на базу и посадка' : v.air ? 'патрулирование над картой' : 'взлёт и патрулирование'));
+  audio.tone(880, 0.06, 0.05);
+  renderCmdList();
+}
+// one step of flight towards a point at a height and speed: gentle banked turns, a steady climb or descent
+function uavFlyTo(v, tx, tz, wantY, spd, dt, maxVy = 10) {
+  const dh = wrap(Math.atan2(tx - v.pos.x, tz - v.pos.z) - v.h);
+  const yawRate = Math.max(-0.3, Math.min(0.3, dh * 0.9));
+  v.h = wrap(v.h + yawRate * dt);
+  v.r += (Math.max(-0.55, Math.min(0.55, -yawRate * 2)) - v.r) * (1 - Math.exp(-3 * dt));
+  v.speed += (spd - v.speed) * Math.min(1, 0.5 * dt);
+  const vy = Math.max(-8, Math.min(maxVy, (wantY - v.pos.y) * 0.3));
+  v.p += (Math.atan2(vy, Math.max(20, v.speed)) - v.p) * Math.min(1, 2 * dt);
+  v.pos.addScaledVector(fwd(v.h, v.p, _v1), v.speed * dt);
+  if (v.air) v.pos.y = Math.max(v.pos.y, Math.max(0, H(v.pos.x, v.pos.z)) + 4);
+}
+// on the ground: rolls along at a walking pace towards a point, turning on the spot first
+function uavTaxi(v, tx, tz, spd, dt) {
+  const dx = tx - v.pos.x, dz = tz - v.pos.z, d = Math.hypot(dx, dz), dh = wrap(Math.atan2(dx, dz) - v.h);
+  v.h = wrap(v.h + Math.max(-1.1 * dt, Math.min(1.1 * dt, dh)));
+  v.speed = Math.abs(dh) > 0.5 ? 0 : Math.min(spd, d);
+  v.pos.x += Math.sin(v.h) * v.speed * dt; v.pos.z += Math.cos(v.h) * v.speed * dt;
+  v.pos.y = Math.max(H(v.pos.x, v.pos.z), 0) + 1.9; v.p = 0; v.r = 0;
+  return d;
+}
+function uavStep(v, op, dt) {
+  const R = uavRunway(v.team), gy = Math.max(0, H(v.pos.x, v.pos.z));
+  if (op.phase === 'fly' && op.mode === 'home') op.phase = 'approach';
+  switch (op.phase) {
+    case 'taxi': {                                               // out of the shelter, along its arm onto the runway, to the far end
+      const sh = uavShelter(v.team), wp = [[sh.x, R.z], [R.farX, R.z]], i = op.wi || 0;
+      if (uavTaxi(v, wp[i][0], wp[i][1], 8, dt) < 3) { op.wi = i + 1; if (op.wi >= wp.length) { op.wi = 0; op.phase = 'align'; } }
+      op.thr = 0.25; break;
+    }
+    case 'align': { const dh = wrap(R.upH - v.h); v.h = wrap(v.h + Math.max(-0.9 * dt, Math.min(0.9 * dt, dh))); v.speed = 0; if (Math.abs(dh) < 0.02) { v.h = R.upH; op.phase = 'roll'; } op.thr = 0.3; break; }
+    case 'roll': {
+      v.speed += 5 * dt; v.h = R.upH;
+      v.pos.x += Math.sin(v.h) * v.speed * dt; v.pos.z += (R.z - v.pos.z) * Math.min(1, dt);
+      v.pos.y = gy + 1.9; v.p = v.speed > UAV.TAKEOFF * 0.8 ? 0.06 : 0; op.thr = 1;
+      if (v.speed >= UAV.TAKEOFF) { v.air = true; v.p = 0.12; op.phase = 'fly'; }
+      break;
+    }
+    case 'fly': {
+      // round the map on a wide oval, high above everything
+      const a = Math.atan2((v.pos.z - UAV.Z0) / UAV.RZ, v.pos.x / UAV.RX) + 0.2;
+      const tx = Math.cos(a) * UAV.RX, tz = UAV.Z0 + Math.sin(a) * UAV.RZ;
+      let top = gy; for (let s = 100; s <= 600; s += 100) top = Math.max(top, H(v.pos.x + Math.sin(v.h) * s, v.pos.z + Math.cos(v.h) * s));
+      uavFlyTo(v, tx, tz, Math.max(UAV.ALT, top + UAV.CLEAR), UAV.CRUISE, dt, v.pos.y < top + 150 ? 30 : 15); op.thr = 0.6;
+      break;
+    }
+    case 'approach': {
+      // out over the middle of the map, lined up with the runway, 170 m up
+      // (still high: it circles down round that point first)
+      const ax = R.innerX + R.inward * 1500, ay = Math.max(0, H(ax, R.z)) + 170, near = Math.hypot(ax - v.pos.x, R.z - v.pos.z);
+      if (v.pos.y - ay > 60 && near < 900) {
+        const a = Math.atan2(v.pos.z - R.z, v.pos.x - ax) + 0.35;
+        uavFlyTo(v, ax + Math.cos(a) * 600, R.z + Math.sin(a) * 600, ay, UAV.CRUISE, dt);
+      } else uavFlyTo(v, ax, R.z, ay, UAV.CRUISE, dt);
+      op.thr = 0.45;
+      if (near < 170 && v.pos.y - ay < 60) op.phase = 'final';
+      break;
+    }
+    case 'final': {
+      // down the glide slope (about 6°) to the runway's near end, then along it
+      // (aimed a little below the runway, so it really settles onto it)
+      const d = (v.pos.x - R.innerX) * R.inward, ty = Math.max(0, H(R.innerX, R.z)) - 2 + Math.max(0, d) * 0.1;
+      uavFlyTo(v, v.pos.x - R.inward * 260, R.z, ty, d > 300 ? 42 : 36, dt); op.thr = 0.25;
+      if (v.pos.y <= gy + 3 && d < 120) { v.air = false; v.pos.y = gy + 1.9; v.p = 0; v.r = 0; v.h = R.downH; op.phase = 'rollout'; }
+      else if (d < -350) op.phase = 'approach';                 // missed the runway: round again
+      break;
+    }
+    case 'rollout': {
+      v.speed = Math.max(7, v.speed - 6 * dt); v.h = R.downH;
+      v.pos.x += Math.sin(v.h) * v.speed * dt; v.pos.z += (R.z - v.pos.z) * Math.min(1, dt); v.pos.y = gy + 1.9; op.thr = 0.1;
+      if (v.speed <= 7.01) op.phase = 'taxiHome';
+      break;
+    }
+    case 'taxiHome': {
+      const d0 = room && room.vehicles.find(x => x.vid === v.vid), sp = d0 && d0.spawn;
+      if (!sp) { op.phase = 'done'; break; }
+      op.thr = 0.2;
+      // back along the runway to its arm, down the arm into the shelter (from the ground it goes straight there)
+      const wp = Math.abs(v.pos.z - R.z) < 40 ? [[sp.x, R.z], [sp.x, sp.z]] : [[sp.x, sp.z]], i = Math.min(op.wi || 0, wp.length - 1);
+      if (uavTaxi(v, wp[i][0], wp[i][1], 7, dt) < 1.5) { op.wi = i + 1; if (op.wi >= wp.length) { op.wi = 0; op.phase = 'park'; } }
+      break;
+    }
+    case 'park': {
+      const d0 = room && room.vehicles.find(x => x.vid === v.vid), yaw = d0 && d0.spawn ? d0.spawn.yaw : v.h, dh = wrap(yaw - v.h);
+      v.h = wrap(v.h + Math.max(-0.9 * dt, Math.min(0.9 * dt, dh))); v.speed = 0; op.thr = 0;
+      if (Math.abs(dh) < 0.02) op.phase = 'done';
+      break;
+    }
+  }
+  if (op.phase === 'done') {
+    v.speed = 0; v.thr = 0; v.f1 = 0; v.f2 = 0; v.order = null; v.auto = null; uavOps.delete(v.vid);
+    socket.emit('ast', v.vid, stateOf(v)); socket.emit('unorder', v.vid); v.tpos.copy(v.pos); v.th = v.h;
+    logMsg(vName(v) + ' на стоянке'); renderCmdList();
+  }
+}
+function updateUavOps(dt) {
+  for (const v of vehicles.values()) {
+    if (!isUav(v) || v.auto !== myId || uavOps.has(v.vid) || !v.alive || v.dead || v.vid === myVid || v.driver) continue;
+    const mode = v.air ? 'patrol' : 'home';                  // mine, but nobody flying it: carry on (in the air) or put it away
+    const op = { uav: true, v, mode, phase: v.air ? 'fly' : 'taxiHome', sendT: 0, reT: 0 };
+    v.order = op; uavOps.set(v.vid, op);
+  }
+  for (const [vid, op] of uavOps) {
+    const v = op.v;
+    if (v.order !== op && v.order == null && v.auto !== null && v.auto !== myId) { uavOps.delete(vid); continue; }
+    if (!v.alive || v.dead || v.vid === myVid || v.driver || (v.auto && v.auto !== myId)) { uavOps.delete(vid); if (v.order === op) v.order = null; continue; }
+    if (v.order !== op) v.order = op;
+    if (v.auto !== myId) { v.auto = myId; op.reT = (op.reT || 0) - dt; if (op.reT <= 0) { op.reT = 1; socket.emit('order', [v.vid]); } }
+    uavStep(v, op, dt);
+    if (!uavOps.has(vid)) continue;
+    v.thr = op.thr || 0; v.f1 = v.air ? 1 : 0; v.f2 = v.thr; v.aimYaw = v.h; v.aimPitch = v.p;
+    op.sendT -= dt; if (op.sendT <= 0) { op.sendT = 0.08; socket.emit('ast', v.vid, stateOf(v)); }
+  }
+}
+// ── the camera (V)
+let uavCam = null, uavNeg = false;          // uavNeg: the negative (black-hot) picture
+const UAV_HOT = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false });
+const uavHotMeshes = new Set();
+{ const st = document.createElement('style');
+  st.textContent = `body.uavv #gl{filter:grayscale(1) contrast(1.35) brightness(1.04)}body.uavv.neg #gl{filter:grayscale(1) invert(1) contrast(1.35) brightness(1.04)}body.uavv #ui>*:not(#log),body.uavv #mute{visibility:hidden!important}
+  .vr .ub{display:flex;gap:4px;margin-top:5px}.vr .ub button{font:800 8px Unbounded,system-ui;letter-spacing:.06em;padding:4px 7px;border-radius:5px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:#e8eef0;cursor:pointer}
+  .vr .ub button:hover{background:rgba(255,255,255,.2)}`;
+  document.head.appendChild(st); }
+function uavHot(on) {
+  if (!on) { for (const m of uavHotMeshes) if (m.userData._om) { m.material = m.userData._om; delete m.userData._om; } uavHotMeshes.clear(); return; }
+  const team = myTeam();
+  for (const e of vehicles.values()) {
+    const hot = e.team !== team && e.alive && !e.dead;
+    e.vis.g.traverse(o => {
+      if (!o.isMesh) return;
+      if (hot && !o.userData._om) { o.userData._om = o.material; o.material = UAV_HOT; uavHotMeshes.add(o); }
+      else if (!hot && o.userData._om) { o.material = o.userData._om; delete o.userData._om; uavHotMeshes.delete(o); }
+    });
+  }
+}
+function toggleUavView(u) {
+  if (uavCam && (!u || u.vid === uavCam.vid)) {
+    const c = uavCam; uavCam = null; uavHot(false); document.body.classList.remove('uavv', 'neg');
+    { const o = vehicles.get(c.vid); if (o && o.vis && o.alive) o.vis.g.visible = true; }
+    if (world) for (const o of world.clouds) o.visible = true;
+    camera.fov = c.fov0; camera.updateProjectionMatrix(); scene.fog.near = c.fogN; scene.fog.far = c.fogF;
+    return;
+  }
+  u = u || [...vehicles.values()].find(o => isUav(o) && o.team === myTeam() && o.alive && !o.dead && o.air) || [...vehicles.values()].find(o => isUav(o) && o.team === myTeam() && o.alive && !o.dead);
+  if (!u) { logMsg('БПЛА нет'); return; }
+  // on the ground: the camera opens anyway (you watch it roll out and climb); with no order yet, V also sends it up
+  if (!u.air && !(u.order && u.order.uav) && !u.driver) uavOrder(u, 'patrol');
+  if (uavCam) toggleUavView();
+  uavCam = { vid: u.vid, t: 0, ox: 0, oy: 0, drag: false, fov: 30, fov0: camera.fov, fogN: scene.fog.near, fogF: scene.fog.far, look: new THREE.Vector3() };
+  document.body.classList.add('uavv'); document.body.classList.toggle('neg', uavNeg); audio.tone(660, 0.05, 0.04);
+}
+addEventListener('wheel', e => { if (!uavCam) return; uavCam.fov = Math.max(8, Math.min(60, uavCam.fov * (e.deltaY > 0 ? 1.12 : 0.89))); e.stopImmediatePropagation(); e.preventDefault(); }, { capture: true, passive: false });
+function updateUavCam(dt) {
+  const u = vehicles.get(uavCam.vid);
+  const parked = u && !u.air && !(u.order && u.order.uav) && !u.driver;
+  if (!u || !u.alive || u.dead || parked) { toggleUavView(); centerMsg('СВЯЗЬ С БПЛА ПОТЕРЯНА', u && u.alive ? 'Он сел' : 'Его сбили', 1800, '#ffb03a'); return; }
+  uavCam.t += dt;
+  for (const o of world.clouds) o.visible = false;                // the sensor looks through the cloud
+  // the gimbal looks ahead and down, sweeping slowly from side to side; low down (rolling out, climbing) it looks
+  // ahead along the nose, and eases into the downward sweep as the UAV gains height
+  const alt = u.pos.y - Math.max(0, H(u.pos.x, u.pos.z)), k = Math.min(1, Math.max(0, (alt - 2) / 220));
+  if (!uavCam.drag) { const f = Math.exp(-4 * dt); uavCam.ox *= f; uavCam.oy *= f; }
+  const piloting = u.driver === myId && u.vid === myVid;
+  let tr = uavTrack && uavTrack.uav === u.vid ? vehicles.get(uavTrack.vid) : null;
+  if (uavTrack && uavTrack.uav === u.vid && (!tr || !tr.alive || tr.dead)) { uavTrack = null; tr = null; }
+  // flying it yourself: the camera looks where your mouse steers; on autopilot: the slow sweep. Right mouse adds a look-around
+  let yaw, pitch;
+  if (tr) {                                                       // locked on: the gimbal keeps it in the middle
+    const dx = tr.pos.x - u.pos.x, dz = tr.pos.z - u.pos.z, dy = tr.pos.y + 1 - (u.pos.y - 2);
+    yaw = Math.atan2(dx, dz) + uavCam.ox; pitch = Math.max(-1.55, Math.min(0.35, Math.atan2(dy, Math.hypot(dx, dz)) + uavCam.oy));
+  } else {
+    yaw = (piloting ? camYaw : u.h + Math.sin(uavCam.t * 0.09) * 0.55 * k) + uavCam.ox;
+    pitch = Math.max(-1.45, Math.min(0.35, (piloting ? Math.max(-1.2, Math.min(0.25, camPitch)) : -0.1 + (-0.85 + Math.sin(uavCam.t * 0.05 + 1) * 0.12) * k) + uavCam.oy));
+  }
+  u.vis.g.visible = false;                                         // the sensor doesn't see its own airframe
+  camera.position.copy(u.pos).addScaledVector(fwd(u.h, 0, _v1), 1.5 * (1 - k)); camera.position.y -= 0.9 + 1.3 * k;
+  const dir = fwd(yaw, pitch, _v2);
+  camera.lookAt(_v3.copy(camera.position).add(dir)); camera.updateMatrixWorld();
+  camera.fov = uavCam.fov; camera.updateProjectionMatrix();
+  scene.fog.near = 2500; scene.fog.far = 7000;
+  const t = (camera.position.y - Math.max(0, H(u.pos.x, u.pos.z))) / Math.max(0.2, -dir.y);
+  uavCam.look.copy(camera.position).addScaledVector(dir, t);
+  setShadowSize(Math.min(900, t * uavCam.fov / 40)); placeSun(uavCam.look.x, Math.max(0, H(uavCam.look.x, uavCam.look.z)), uavCam.look.z);
+  uavHot(true);
+}
+// the camera's on-screen display: thin grey lines and numbers, like a real drone feed
+const uavBoxes = [];                                              // last frame's boxes in the feed (screen fractions), for T + click
+let uavTrack = null, uavTKey = null;                              // uavTrack: { uav, vid } — the camera follows that machine
+function uavRad(o) {
+  if (o.vis.rad == null) { const b = new THREE.Box3().setFromObject(o.vis.g); o.vis.rad = b.isEmpty() ? 3 : Math.max(1, b.getSize(_v1).length() / 2 * 0.8); }
+  return o.vis.rad;
+}
+function drawUavBoxes(c, w, h, u) {
+  uavBoxes.length = 0;
+  const team = myTeam(), right = _v2.setFromMatrixColumn(camera.matrixWorld, 0), up = _v3.setFromMatrixColumn(camera.matrixWorld, 1);
+  c.save(); c.lineWidth = 1;
+  for (const o of vehicles.values()) {
+    if (o === u || !o.alive || o.dead || !o.vis.g.visible || (o.team !== team && !o.seen)) continue;
+    const p = _v4.copy(o.pos).project(camera); if (p.z > 1 || p.z < -1 || Math.abs(p.x) > 1.2 || Math.abs(p.y) > 1.2) continue;
+    // only what the camera can really see: a mountain, a building or a hangar in between hides it (checked a few times a second)
+    const now = performance.now();
+    if (!(o.uavLosT > now)) {
+      const tx = o.pos.x, ty = o.pos.y + 1.2, tz = o.pos.z, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+      const dist = Math.hypot(tx - cx, ty - cy, tz - cz), dd = [(tx - cx) / dist, (ty - cy) / dist, (tz - cz) / dist];
+      const hit = castRay([cx, cy, cz], dd, dist, null, { noVeh: true, noWater: true, step: 4 });
+      o.uavLos = !hit || hit.t > dist - 6; o.uavLosT = now + 200 + Math.random() * 100;
+    }
+    if (!o.uavLos) continue;
+    const r = uavRad(o), q = _v5.copy(o.pos).addScaledVector(right, r).addScaledVector(up, r).project(camera);
+    const x = (p.x + 1) / 2 * w, y = (1 - p.y) / 2 * h, hx = Math.max(4, Math.abs(q.x - p.x) / 2 * w), hy = Math.max(4, Math.abs(q.y - p.y) / 2 * h);
+    c.strokeStyle = o.team === team ? 'rgba(70,230,110,.95)' : 'rgba(255,55,55,.95)';
+    c.strokeRect(Math.round(x - hx) + 0.5, Math.round(y - hy) + 0.5, Math.round(hx * 2), Math.round(hy * 2));
+    if (o.team !== team) uavBoxes.push({ vid: o.vid, x: x / w, y: y / h, hx: (hx + 6) / w, hy: (hy + 6) / h });
+  }
+  c.restore();
+}
+// T held + click on an enemy box: the camera locks on it; T tapped again (without a click): it lets go
+function uavPick(fx, fy) {
+  let best = null, bd = 0.06;
+  for (const b of uavBoxes) { const inside = Math.abs(fx - b.x) <= b.hx && Math.abs(fy - b.y) <= b.hy, d = inside ? 0 : Math.hypot(fx - b.x, fy - b.y); if (d < bd) { bd = d; best = b; } }
+  if (!best || !uavCam) return false;
+  uavTrack = { uav: uavCam.vid, vid: best.vid }; audio.tone(990, 0.06, 0.05); return true;
+}
+function drawUavOsd(c, w, h) {
+  const u = uavCam && vehicles.get(uavCam.vid); if (!u) return;
+  drawUavBoxes(c, w, h, u);
+  c.save(); c.strokeStyle = 'rgba(235,235,235,.85)'; c.fillStyle = 'rgba(235,235,235,.9)'; c.lineWidth = 1.5;
+  const cx = w / 2, cy = h / 2, m = 46, L = 34;
+  for (const [x, y, sx, sy] of [[m, m, 1, 1], [w - m, m, -1, 1], [m, h - m, 1, -1], [w - m, h - m, -1, -1]]) { c.beginPath(); c.moveTo(x, y + sy * L); c.lineTo(x, y); c.lineTo(x + sx * L, y); c.stroke(); }
+  c.beginPath(); c.moveTo(cx - 40, cy); c.lineTo(cx - 10, cy); c.moveTo(cx + 10, cy); c.lineTo(cx + 40, cy); c.moveTo(cx, cy - 40); c.lineTo(cx, cy - 10); c.moveTo(cx, cy + 10); c.lineTo(cx, cy + 40); c.stroke();
+  c.strokeRect(cx - 70, cy - 52, 140, 104);
+  const gy = Math.max(0, H(u.pos.x, u.pos.z)), hdg = ((u.h * 180 / Math.PI) % 360 + 360) % 360;
+  const op = u.order && u.order.uav ? u.order : null, mode = u.driver ? 'РУЧНОЕ' : op ? (op.mode === 'home' ? 'ВОЗВРАТ' : 'ПАТРУЛЬ') : 'АВТО';
+  const T = new Date(), pad = n => String(n).padStart(2, '0');
+  c.font = '600 13px ui-monospace,Menlo,Consolas,monospace'; c.textAlign = 'left';
+  c.fillText(vName(u) + '  ' + mode, m + 8, m + 52);
+  c.fillText('ВЫС ' + Math.round(u.pos.y - gy) + ' М   СКР ' + Math.round(u.speed * 3.6) + ' КМ/Ч   КУРС ' + pad(Math.round(hdg)).padStart(3, '0') + '°', m + 8, m + 72);
+  c.textAlign = 'right';
+  c.fillText(pad(T.getHours()) + ':' + pad(T.getMinutes()) + ':' + pad(T.getSeconds()), w - m - 8, m + 52);
+  c.fillText('ЗУМ ×' + (60 / uavCam.fov).toFixed(1) + '   ПРОЧН ' + Math.round(u.hp / u.max * 100) + '%', w - m - 8, m + 72);
+  c.textAlign = 'center';
+  c.fillText('ЦЕЛЬ  X ' + Math.round(uavCam.look.x) + '  Z ' + Math.round(uavCam.look.z) + '   ДАЛЬН ' + Math.round(camera.position.distanceTo(uavCam.look)) + ' М', cx, h - m - 14);
+  c.font = '600 11px ui-monospace,Menlo,Consolas,monospace'; c.fillStyle = 'rgba(235,235,235,.6)';
+  c.fillText((uavTrack && uavTrack.uav === u.vid ? 'T — ОТПУСТИТЬ   ·   ' : 'T + КЛИК — СОПРОВОЖДАТЬ   ·   ') + 'V / ESC — ВЫХОД   ·   ПКМ — ОБЗОР   ·   N — ' + (uavNeg ? 'ПОЗИТИВ' : 'НЕГАТИВ') + '   ·   КОЛЕСО — ЗУМ', cx, h - m - 34);
+  c.restore();
 }
 
 // ═══════════ VEHICLE CAMERA ═══════════
@@ -7979,6 +8313,7 @@ function drawHud(now, dt) {
   const w = innerWidth, h = innerHeight, c = hctx;
   c.clearRect(0, 0, w, h);
   if (!inGame) return;
+  if (uavCam) return drawUavOsd(c, w, h);
   if (mode === 'cmd') return drawCmdHud(c, w, h, now);
   const v = myVehicle(); if (!v || !v.alive) return;
   if (v.type === 'drone' && MAP_ID === 'mars') {
@@ -8021,11 +8356,11 @@ function drawHud(now, dt) {
     if (pg) { c.strokeStyle = '#f3f1e8'; c.lineWidth = 2; c.beginPath(); c.moveTo(pg[0] - 14, pg[1]); c.lineTo(pg[0] - 5, pg[1]); c.moveTo(pg[0] + 5, pg[1]); c.lineTo(pg[0] + 14, pg[1]); c.moveTo(pg[0], pg[1] - 14); c.lineTo(pg[0], pg[1] - 5); c.moveTo(pg[0], pg[1] + 5); c.lineTo(pg[0], pg[1] + 14); c.stroke(); }
     // rocket impact preview (where the nose line meets the ground)
     _o3[0] = v.pos.x; _o3[1] = v.pos.y; _o3[2] = v.pos.z; const fd = fwd(v.h, v.p, _v2); _d3[0] = fd.x; _d3[1] = fd.y; _d3[2] = fd.z;
-    const gh = v.air ? castRay(_o3, _d3, 1500, myVid, { step: 8 }) : null;
+    const gh = v.air && !isUav(v) ? castRay(_o3, _d3, 1500, myVid, { step: 8 }) : null;
     if (gh && !lockVid) { const pr = project(_v1.set(_o3[0] + fd.x * gh.t, _o3[1] + fd.y * gh.t, _o3[2] + fd.z * gh.t)); if (pr) { c.strokeStyle = '#ffb03a'; c.lineWidth = 2; c.beginPath(); c.rect(pr[0] - 7, pr[1] - 7, 14, 14); c.stroke(); } }
     drawLock(c, v);
     // bomb sight
-    if (v.air && v.bombs > 0) {
+    if (v.air && v.bombs > 0 && !isUav(v)) {
       const pb = project(bombImpact(v, _v3));
       if (pb) { c.strokeStyle = '#9bff7a'; c.lineWidth = 2; c.beginPath(); c.arc(pb[0], pb[1], 12, 0, TAU); c.moveTo(pb[0] - 18, pb[1]); c.lineTo(pb[0] + 18, pb[1]); c.moveTo(pb[0], pb[1] - 18); c.lineTo(pb[0], pb[1] + 18); c.stroke(); c.fillStyle = '#9bff7a'; c.font = '800 9px Unbounded'; c.textAlign = 'center'; c.fillText(isB2(v) ? 'СЕРИЯ ×' + Math.min(B2.STICK, v.bombs) + ' · ' + v.bombs : 'БОМБА', pb[0], pb[1] + 30); }
     }
@@ -8151,18 +8486,18 @@ let spotT = 0;
 function updateSpotting(dt) {
   spotT -= dt; if (spotT > 0) return; spotT = 0.3;
   const team = myTeam();
-  const mine = [...vehicles.values()].filter(v => v.team === team && v.alive && v.vis.g.visible);
+  const mine = [...vehicles.values()].filter(v => v.team === team && v.alive && (v.vis.g.visible || isUav(v)));
   for (const e of vehicles.values()) {
     if (e.team === team) { e.seen = true; continue; }
     e.seen = false;
     if (!e.alive || !e.vis.g.visible) continue;
     for (const m of mine) {
-      const d = m.pos.distanceTo(e.pos);
-      const R = (m.type === 'plane' && m.air) || (e.type === 'plane' && e.air) ? 1100 : e.type === 'ship' ? 900 : 550;
+      const d = isUav(m) && m.air ? Math.hypot(m.pos.x - e.pos.x, m.pos.z - e.pos.z) : m.pos.distanceTo(e.pos);
+      const R = isUav(m) && m.air && !isUav(e) ? 2800 : isUav(e) ? (m.type === 'plane' && m.air && !isUav(m) ? 2600 : 0) : isUav(m) ? (m.air ? 950 : 0) : (m.type === 'plane' && m.air) || (e.type === 'plane' && e.air) ? 1100 : e.type === 'ship' ? 900 : 550;
       if (d < R) { e.seen = true; break; }
     }
   }
-  for (const s of world.samSites) if (s.team === team) for (const e of vehicles.values()) if (e.team !== team && e.alive && !isB2(e) && s.top.distanceTo(e.pos) < SAM_RANGE) e.seen = true;
+  for (const s of world.samSites) if (s.team === team) for (const e of vehicles.values()) if (e.team !== team && e.alive && !isB2(e) && !isUav(e) && s.top.distanceTo(e.pos) < SAM_RANGE) e.seen = true;
 }
 // enemies: only a jet's sensors show them (spotted by the team); everything else has to actually see them,
 // and an enemy's name and health appear only while it is under the crosshair
@@ -8179,7 +8514,7 @@ function updateMarkers() {
   else if (now - aimedT > 180) aimedVid = null;
   for (const o of vehicles.values()) {
     const mk = o.marker;
-    if (!inGame || mode !== 'drive' || o === v || !o.alive || !o.vis.g.visible) { mk.style.display = 'none'; continue; }
+    if (!inGame || mode !== 'drive' || uavCam || o === v || !o.alive || !o.vis.g.visible) { mk.style.display = 'none'; continue; }
     const enemy = o.team !== myTeam();
     const near = enemy && enemyNear(o);
     if (enemy && (unmarked(o) ? o.vid !== aimedVid : !(near || (heat ? o.seen : o.vid === aimedVid)))) { mk.style.display = 'none'; continue; }   // an unmanned mover shows only while you aim at it
@@ -8216,6 +8551,7 @@ function updateBottom() {
   else if (v.skin === 'harley') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ДРОБОВИК', reload > 0 ? 1 - reload / HARLEY.RELOAD : 1, reload > 0 ? '#e0b050' : '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'ЭКИПАЖ', 'ВЫ САМИ'); }
   else if (v.type === 'moto') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУЛЕМЁТ', 1, '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, mySeat ? 'ВОДИТЕЛЬ' : 'СТРЕЛОК', mySeat ? (v.driver ? nameOf(v.driver) : '—') : (v.gunner && v.gunner !== myId ? nameOf(v.gunner) : 'ВЫ САМИ')); }
   else if (v.type === 'jeep') { set(2, 'ПРИЦЕЛ', aimHit ? Math.round(aimHit.t) + ' м' : '—'); bar(3, 'ПУЛЕМЁТ', 1, '#9bdc6a'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'КЛИК', 'ОГОНЬ'); }
+  else if (isUav(v)) { set(2, 'ВЫСОТА', Math.round(v.pos.y - Math.max(0, H(v.pos.x, v.pos.z))) + ' м'); bar(3, 'ТЯГА', v.thr, '#8fc3e8'); bar(4, 'КОРПУС', k, '#9aa39a'); set(5, 'V · P · H', 'КАМЕРА · ПАТРУЛЬ · ДОМОЙ'); }
   else if (isB2(v)) { set(2, 'ВЫСОТА', Math.round(v.pos.y - Math.max(0, H(v.pos.x, v.pos.z))) + ' м'); bar(3, 'ТЯГА', v.thr, '#8fc3e8'); bar(4, 'БОМБЫ ' + v.bombs + ' / 80', v.bombs / B2.BOMBS, '#ffb03a'); set(5, 'СЕРИЙ · КЛИК / B', Math.ceil(v.bombs / B2.STICK) + ' / 5'); }
   else if (isHeli(v)) { set(2, 'ВЫСОТА', Math.round(v.pos.y - 1.9 - Math.max(0, H(v.pos.x, v.pos.z))) + ' м'); bar(3, 'HELLFIRE ' + v.rk + ' · ПКМ', v.rk / HELI.HELL, '#ffb03a'); bar(4, 'HYDRA ' + v.bombs + ' · ПРОБЕЛ', v.bombs / HELI.HYDRA, '#ffd27a'); set(5, 'СКОРОСТЬ', Math.round(v.speed * 3.6) + ' км/ч'); }
   else if (v.type === 'plane') { set(2, 'ВЫСОТА', Math.round(v.pos.y - Math.max(0, H(v.pos.x, v.pos.z))) + ' м'); bar(3, 'ТЯГА', v.thr, '#8fc3e8'); bar(4, 'РАКЕТЫ ' + v.rk + ' · ПКМ', v.rk / 16, '#ffb03a'); set(5, 'БОМБЫ · ПРОБЕЛ', v.bombs + ' / 3'); }
@@ -8555,7 +8891,7 @@ function updateBaseAlarm(now) {
   if (inGame && world && room && room.state === 'playing' && now >= matchStartAt) {
     const t = myTeam(), B = BASES[t];
     for (const o of vehicles.values()) {
-      if (o.team === t || !o.alive || o.dead) { inMyBase.delete(o.vid); continue; }
+      if (o.team === t || isUav(o) || !o.alive || o.dead) { inMyBase.delete(o.vid); continue; }   // the UAV comes and goes unannounced
       if ((t ? o.pos.x : -o.pos.x) > ASSAULT_X) n++;
       // inside the base itself — driven by a player, or sent there by a commander's order / the L9 autopilot
       const inside = Math.hypot(o.pos.x - B.x, o.pos.z - B.z) < BASE_R + (inMyBase.has(o.vid) ? 60 : 30);
@@ -8601,7 +8937,7 @@ function frame(now) {
   waterUniforms.uTime.value = now / 1000;
   updateBaseAlarm(now);
   if (inGame && world) {
-    for (const v of vehicles.values()) { if (isAuto(v)) { if (v.bot) botDrive(v, dt); else if (!v.order) autoDrive(v, dt); zoneWall(v); } else if (v.vid !== myVid || mySeat === 1) updateRemote(v, dt, now); }
+    for (const v of vehicles.values()) { if (isAuto(v)) { if (v.bot) botDrive(v, dt); else if (!v.order && !isUav(v)) autoDrive(v, dt); zoneWall(v); } else if (v.vid !== myVid || mySeat === 1) updateRemote(v, dt, now); }
     updateOrders(dt);
     if (mode === 'drive') { const v = myVehicle(); if (v && v.alive) updateAim(v); }
     updateMe(dt, now);
@@ -8621,6 +8957,7 @@ function frame(now) {
     updateGrass(); updateTrees(); updateRuins();
     for (const r of world_radars) r.rotation.y += dt * 1.5;
     if (mode === 'drive') updateDriveCam(dt); else updateCmd(dt);
+    if (uavCam) updateUavCam(dt);
     updateMarkers(); updateAnimalMarker();
     flushDamage(now);
     updateTopBar(); drawMinimap();
@@ -8680,7 +9017,7 @@ if (MOBILE) {
   const BTN = [
     ['fire', v => T(v) === 'tank' ? 'ОГОНЬ' : T(v) === 'ship' ? 'ЗАЛП' : T(v) === 'icbm' ? 'ПУСК' : T(v) === 'drone' ? 'ВЗРЫВ' : T(v) === 'plane' ? 'ПУШКА' : 'ОГОНЬ', 'big', v => !!v, () => { mouseFire = true; }, () => { mouseFire = false; }, true],
     ['alt', v => T(v) === 'tank' ? (sniper ? 'ОБЗОР' : 'ПРИЦЕЛ') : heli(v) ? 'HELL-FIRE' : 'РАКЕТЫ', 'b2', v => T(v) === 'plane' && v.skin !== 'b2' || T(v) === 'ship' || T(v) === 'tank', () => { const v = myVehicle(); if (v && v.type === 'tank') sniper = !sniper; else mouseAlt = true; }, () => { mouseAlt = false; }, true],
-    ['bomb', v => heli(v) ? 'HYDRA' : 'БОМБА', 'b3', v => T(v) === 'plane', () => vkey('Space', true), () => vkey('Space', false), true],
+    ['bomb', v => heli(v) ? 'HYDRA' : 'БОМБА', 'b3', v => T(v) === 'plane' && !isUav(v), () => vkey('Space', true), () => vkey('Space', false), true],
     ['flare', () => 'ЛОВУШ-КИ', 'b4', v => T(v) === 'plane' && v.air, () => vkey('KeyF', true), () => vkey('KeyF', false)],
     ['up', () => '▲', 'b5', v => heli(v), () => vkey('KeyE', true), () => vkey('KeyE', false)],
     ['down', () => '▼', 'b6', v => heli(v), () => vkey('KeyR', true), () => vkey('KeyR', false)],

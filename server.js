@@ -30,7 +30,7 @@ const HP = { tank: 120, jeep: 50, plane: 70, ship: 260, gunner: 40, icbm: 90, dr
 const MACHINES = 17;             // per team; machine-gun posts, drones and foot soldiers don't count
 const NOT_MACHINE = new Set(['gunner', 'drone', 'soldier']);
 const PFX = { soldier: 'a' };     // vid prefix (ship already uses 's')
-const SKIN_HP = { harley: 45, b2: 130, heli: 95 };   // the Apache: armoured, but a Hellfire or two bring it down   // the Harley survives one shotgun blast (a moto takes 35)
+const SKIN_HP = { harley: 45, b2: 130, heli: 95, uav: 60 };   // the UAV: two rockets bring it down   // the Apache: armoured, but a Hellfire or two bring it down   // the Harley survives one shotgun blast (a moto takes 35)
 // repair hangar per base (team 0; team 1 mirrored in x): one machine at a time, 60 s, can be destroyed
 const HANGAR = { x: -1195, z: -75, hx: 18, hz: 15, hp: 120 };   // as tough as a tank
 const REPAIR_T = 60;
@@ -47,6 +47,8 @@ const LAYOUT = [
   ['plane', -1110, -345, 0, 'b2'],                      // B-2 Spirit: 80 bombs, invisible to ПВО
   // AH-64D Apache attack helicopters on their own pads, out on the far side of the base from the runway
   ['plane', -1430, 250, Math.PI / 2, 'heli'], ['plane', -1430, 205, Math.PI / 2, 'heli'],
+  // the reconnaissance UAV, parked on the apron beside the jets: it flies by itself on orders, high, unseen by ПВО
+  ['plane', -990, -345, 0, 'uav'],                     // on its own apron arm, inside its concrete shelter
   ['ship', -1260, 560, 0.25], ['ship', -1150, 590, 0.25],
   ['drone', -1185, 14, Math.PI / 2], ['drone', -1185, 22, Math.PI / 2],
   ['moto', -1235, 75, Math.PI / 2], ['moto', -1235, 90, Math.PI / 2],
@@ -96,7 +98,7 @@ function makeVehicles(map) {
       const isle = map === 'ice' || map === 'storm';
       // blue mirrors red in x; on the island maps its airfield is also mirrored in z (planes then face the other way)
       const sp = team === 0 ? { x, z, yaw } : { x: -x, z: isle ? iceBlueSpot(type, x, z, skin) : z, yaw: isle && type === 'plane' && skin !== 'heli' ? Math.PI + yaw : -yaw };
-      vs.push({ vid: `${team}${skin === 'harley' ? 'h' : skin === 'b2' ? 'b' : skin === 'heli' ? 'c' : skin === 'kv2' ? 'k' : skin ? 'l' : PFX[type] || type[0]}${count[ck]}`, team, type, skin: skin || null, n: count[ck], hp: SKIN_HP[skin] || HP[type], max: SKIN_HP[skin] || HP[type], alive: true, driver: null, ammo: type === 'icbm' ? 2 : 0, spent: false, spawn: sp, st: null, respawnAt: 0, lastHitBy: null, lastHitAt: 0 });
+      vs.push({ vid: `${team}${skin === 'harley' ? 'h' : skin === 'b2' ? 'b' : skin === 'heli' ? 'c' : skin === 'uav' ? 'u' : skin === 'kv2' ? 'k' : skin ? 'l' : PFX[type] || type[0]}${count[ck]}`, team, type, skin: skin || null, n: count[ck], hp: SKIN_HP[skin] || HP[type], max: SKIN_HP[skin] || HP[type], alive: true, driver: null, ammo: type === 'icbm' ? 2 : 0, spent: false, spawn: sp, st: null, respawnAt: 0, lastHitBy: null, lastHitAt: 0 });
     }
   }
   return vs;
@@ -110,7 +112,7 @@ const BOT_MAX = 12, BOT_TYPES = ['tank', 'jeep', 'moto', 'plane', 'ship', 'drone
 // A team that has lost its ground machines keeps fighting with whatever is left.
 // The pick adapts: a machine type that keeps dying is used less, and what killed it is answered with its counter
 // (a camping tank gets the Apache and the jets, aircraft get the machine-gun jeeps and fighters).
-const kindOf = x => x.skin === 'heli' ? 'heli' : x.skin === 'b2' ? 'b2' : x.type;
+const kindOf = x => x.skin === 'heli' ? 'heli' : x.skin === 'b2' ? 'b2' : x.skin === 'uav' ? 'uav' : x.type;
 const BOT_BASE = { tank: 5, jeep: 3.5, moto: 2.5, heli: 4.5, plane: 4, ship: 3, b2: 3, drone: 1.2, gunner: 0.3 };
 const BOT_COUNTER = {
   tank: { heli: 3.5, plane: 2, b2: 2, drone: 1.5 }, jeep: { tank: 2, heli: 2 }, moto: { tank: 2, heli: 2 }, gunner: { tank: 2, heli: 2.5 },
@@ -121,7 +123,7 @@ function botPick(r, b, free) {
   const recent = a => a.filter(e => now - e.t < 180000);
   let best = null, bs = -Infinity;
   for (const x of r.vehicles) {
-    if (!free(x) || x.skin === 'harley') continue;
+    if (!free(x) || x.skin === 'harley' || x.skin === 'uav') continue;
     const k = kindOf(x);
     let sc = BOT_BASE[k] ?? 1;
     sc -= 1.6 * recent(mem.loss).filter(e => e.k === k).length;                       // it keeps getting killed in these
@@ -170,7 +172,7 @@ function publicRoom(r) {
     animals: (r.animals || []).map(a => ({ id: a.id, kind: a.kind, grp: a.grp, hp: a.hp, max: a.max, alive: a.alive, st: a.st })),
   };
 }
-function countMachines(r) { r.tickets = [0, 1].map(t => r.vehicles.filter(v => v.team === t && v.alive && !v.spent && !NOT_MACHINE.has(v.type)).length); }
+function countMachines(r) { r.tickets = [0, 1].map(t => r.vehicles.filter(v => v.team === t && v.alive && !v.spent && !NOT_MACHINE.has(v.type) && v.skin !== 'uav').length); }
 function makeHangars() { return [0, 1].map(team => ({ team, x: team ? -HANGAR.x : HANGAR.x, z: HANGAR.z, hx: HANGAR.hx, hz: HANGAR.hz, hp: HANGAR.hp, max: HANGAR.hp, busy: null, prog: 0, from: 0, t0: 0 })); }
 const hangarState = h => ({ team: h.team, hp: h.hp, max: h.max, busy: h.busy, prog: h.prog });
 // once a second: the hangar takes the machine that has been parked inside longest and repairs it over 60 s
@@ -459,7 +461,8 @@ io.on('connection', socket => {
     const p = me(); if (!p || !room || room.state !== 'playing' || !Array.isArray(vids)) return;
     for (const vid of vids.slice(0, 40)) {
       const v = room.vehicles.find(x => x.vid === vid);
-      if (!v || !v.alive || v.team !== p.team || v.driver || (v.auto && v.auto !== socket.id) || !['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship', 'drone'].includes(v.type)) continue;
+      // (the UAV is the team's: any player of the side may take over its orders)
+      if (!v || !v.alive || v.team !== p.team || v.driver || (v.auto && v.auto !== socket.id && v.skin !== 'uav') || !['tank', 'jeep', 'moto', 'icbm', 'plane', 'ship', 'drone'].includes(v.type)) continue;
       v.auto = socket.id;
     }
     broadcastRoom(room);
@@ -576,7 +579,7 @@ io.on('connection', socket => {
   // a drone flying under my orders blew up or fell
   socket.on('acrash', (vid, how) => {
     const v = room && room.vehicles.find(x => x.vid === vid);
-    if (!v || !v.alive || v.auto !== socket.id || !(v.bot || (v.type === 'drone' && !v.driver))) return;
+    if (!v || !v.alive || v.auto !== socket.id || !(v.bot || ((v.type === 'drone' || v.skin === 'uav') && !v.driver))) return;
     destroyVehicle(room, v, null, String(how || 'crash').slice(0, 10));
   });
   socket.on('crash', how => {

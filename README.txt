@@ -41,3 +41,9 @@ FILES
   server.js         rooms, lobby, vehicle ownership, hp, tickets, respawns
   public/index.html UI
   public/game.js    the whole client (Three.js served from node_modules)
+
+БПЛА (UAV, opg only): one per side, parked on the apron beside the jets. In the base list its row has ПАТРУЛЬ
+(taxi, take off, circle high over the map), НА БАЗУ (come back, land, taxi to its place) and V (its camera).
+Clicking the row takes it over by hand (W thrust, flies after the mouse; P — back to patrol, H — home, X — hand it
+to the autopilot). ПВО doesn't see it; an aircraft's radar does (2.6 km), and homing rockets hunt it like a drone.
+V anywhere: the greyscale camera, enemy machines white, no names or health bars; wheel zooms, V / Esc closes.
