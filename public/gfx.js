@@ -183,9 +183,10 @@ ${CLOUD_MAP}
 float cloudShade( vec3 p ) { if ( uClOn < 0.5 || uGQ < 0.5 ) return 1.0; vec2 q = p.xz + uSunDir.xz / max( 0.2, uSunDir.y ) * ( uCl.y + 80.0 - p.y ); return 1.0 - 0.62 * smoothstep( 0.12, 0.75, cloudCov( q, uTNoise, uGT ) ) * step( p.y, uCl.y ); }
 uniform sampler2D uErode, uHeightT; uniform float uErK; uniform vec4 uHeightR;
 vec3 gG = vec3( 0.0 ); float gAO = 1.0; float gWater = 0.0;
+vec3 gFlat( vec3 p ) { vec3 c = cross( dFdx( p ), dFdy( p ) ); float l = length( c ); return l > 1e-14 ? c / l : vec3( 0.0, 1.0, 0.0 ); }      // the face's own normal, safe on one-pixel edges
 // triplanar sample: returns roughness (x) and occlusion (y); adds the surface gradient to gG
 vec2 gTri( sampler2D t, vec3 p, vec3 n, float sc, float str ) {
-  vec3 w = pow( abs( n ), vec3( 5.0 ) ); w /= ( w.x + w.y + w.z );
+  vec3 w = pow( abs( n ), vec3( 5.0 ) ) + 1e-5; w /= ( w.x + w.y + w.z );
   vec4 a = texture2D( t, p.zy * sc ), b = texture2D( t, p.xz * sc ), c = texture2D( t, p.xy * sc );
   vec2 A = a.xy * 2.0 - 1.0, B = b.xy * 2.0 - 1.0, D = c.xy * 2.0 - 1.0;
   gG += ( vec3( 0.0, A.y, A.x ) * w.x + vec3( B.x, 0.0, B.y ) * w.y + vec3( D.x, D.y, 0.0 ) * w.z ) * str;
@@ -202,7 +203,7 @@ C.roughnessmap_fragment += `
   float gDist = length( vViewPosition );
   if ( uGQ > 0.5 ) {
   #if GFX_SURF == 1 || GFX_SURF == 4
-    vec3 gn = normalize( cross( dFdx( vGP ), dFdy( vGP ) ) ); float gf = 1.0 - smoothstep( 90.0, 420.0, gDist );
+    vec3 gn = gFlat( vGP ); float gf = 1.0 - smoothstep( 90.0, 420.0, gDist );
     if ( gf > 0.0 ) {
       #if GFX_SURF == 4
         vec2 ra = gTri( uTRock, vGP, gn, 0.21, 1.15 * gf ); ra = mix( ra, gTri( uTRock, vGP, gn, 0.83, 0.5 * gf ), 0.35 );
@@ -222,7 +223,7 @@ C.roughnessmap_fragment += `
   #elif GFX_SURF == 3
     float gf = 1.0 - smoothstep( 40.0, 170.0, gDist );
     if ( gf > 0.0 ) {
-      vec3 gn = normalize( cross( dFdx( vGP ), dFdy( vGP ) ) );
+      vec3 gn = gFlat( vGP );
       vec2 ra = gTri( uTMetal, vGP, gn, 0.55, 0.5 * gf );
       gAO = mix( 1.0, ra.y, gf * 0.7 ); roughnessFactor = clamp( roughnessFactor * mix( 1.0, ra.x * 1.25, gf ), 0.04, 1.0 );
       float gd = texture2D( uTNoise, vGP.xz * 0.11 + vGP.y * 0.07 ).r;
@@ -656,7 +657,7 @@ export function createGfx({ renderer, scene, camera, sun, hemi, SKY, SUN_DIR, MO
   const blurM = pass(blurU, `${DEPTH} varying vec2 vUv; uniform sampler2D tex; uniform vec2 texel;
     void main() { float z = lin( texture2D( tDepth, vUv ).r ); vec4 s = vec4( 0.0 ); float w = 0.0; for ( int j = -2; j <= 2; j ++ ) for ( int i = -2; i <= 2; i ++ ) { vec2 q = vUv + vec2( float( i ), float( j ) ) * texel; float k = exp( -abs( lin( texture2D( tDepth, q ).r ) - z ) / ( 0.4 + z * 0.03 ) ) + 0.0001; s += texture2D( tex, q ) * k; w += k; } gl_FragColor = s / w; }`);
   const downU = { tex: { value: null }, texel: { value: new THREE.Vector2() }, first: { value: 0 } };
-  const downM = pass(downU, `varying vec2 vUv; uniform sampler2D tex; uniform vec2 texel; uniform float first; vec3 s( vec2 o ) { vec3 c = min( texture2D( tex, vUv + o * texel ).rgb, vec3( 24.0 ) ); if ( first > 0.5 ) { float l = max( c.r, max( c.g, c.b ) ); c *= max( 0.0, l - 1.15 ) / max( l, 0.001 ); c /= 1.0 + l * 0.12; } return c; }
+  const downM = pass(downU, `varying vec2 vUv; uniform sampler2D tex; uniform vec2 texel; uniform float first; vec3 s( vec2 o ) { vec3 c = texture2D( tex, vUv + o * texel ).rgb; if ( ! ( c.r + c.g + c.b < 1e5 ) ) c = vec3( 0.0 ); c = min( c, vec3( 24.0 ) ); if ( first > 0.5 ) { float l = max( c.r, max( c.g, c.b ) ); c *= max( 0.0, l - 1.15 ) / max( l, 0.001 ); c /= 1.0 + l * 0.12; } return c; }
     void main() { gl_FragColor = vec4( s( vec2( 0.0 ) ) * 0.25 + ( s( vec2( -1.0 ) ) + s( vec2( 1.0 ) ) + s( vec2( -1.0, 1.0 ) ) + s( vec2( 1.0, -1.0 ) ) ) * 0.1875, 1.0 ); }`);
   const upU = { tex: { value: null }, tex2: { value: null }, texel: { value: new THREE.Vector2() } };
   const upM = pass(upU, `varying vec2 vUv; uniform sampler2D tex, tex2; uniform vec2 texel; void main() { vec3 c = vec3( 0.0 ); c += texture2D( tex, vUv + texel * vec2( -1.0, 0.0 ) ).rgb + texture2D( tex, vUv + texel * vec2( 1.0, 0.0 ) ).rgb + texture2D( tex, vUv + texel * vec2( 0.0, 1.0 ) ).rgb + texture2D( tex, vUv + texel * vec2( 0.0, -1.0 ) ).rgb; c += texture2D( tex, vUv ).rgb * 2.0; gl_FragColor = vec4( texture2D( tex2, vUv ).rgb + c / 6.0 * 0.85, 1.0 ); }`);
@@ -665,7 +666,7 @@ export function createGfx({ renderer, scene, camera, sun, hemi, SKY, SUN_DIR, MO
     vec3 fit( vec3 v ) { vec3 a = v * ( v + 0.0245786 ) - 0.000090537, b = v * ( 0.983729 * v + 0.4329510 ) + 0.238081; return a / b; }
     vec3 aces( vec3 c ) { const mat3 A = mat3( 0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777 ), B = mat3( 1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602 ); return clamp( B * fit( A * ( c / 0.6 ) ), 0.0, 1.0 ); }
     void main() {
-      vec3 c = max( texture2D( tScene, vUv ).rgb, 0.0 );
+      vec3 c = texture2D( tScene, vUv ).rgb; if ( ! ( c.r + c.g + c.b < 1e5 ) ) c = texture2D( tScene, vUv + vec2( 2.0 / float( textureSize( tScene, 0 ).x ), 0.0 ) ).rgb; if ( ! ( c.r + c.g + c.b < 1e5 ) ) c = vec3( 0.0 ); c = max( c, 0.0 );
       if ( on.x > 0.5 ) { vec4 a = texture2D( tAO, vUv ); c *= mix( vec3( 1.0 ), vec3( a.r ) + ( 1.0 - a.r ) * vec3( 0.10, 0.07, 0.05 ), 0.9 ); c += a.gba; }
       if ( on.w > 0.5 ) { vec4 k = texture2D( tCl, vUv ); c = c * ( 1.0 - k.a ) + k.rgb; }
       if ( on.y > 0.5 ) { vec4 p = texture2D( tPart, vUv ); c = c * ( 1.0 - p.a ) + p.rgb; }
@@ -771,7 +772,7 @@ export function createGfx({ renderer, scene, camera, sun, hemi, SKY, SUN_DIR, MO
   G.beam = (len, r, color, k = 1) => { const g = new THREE.CylinderGeometry(.35, r, len, 72, 6, true); g.translate(0, -len / 2, 0); g.rotateX(-Math.PI / 2);
     const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { col: { value: new THREE.Color(color) }, k: { value: k }, len: { value: len } },
       vertexShader: 'varying vec3 vN, vV; varying float vD; void main(){ vD = position.z; vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -p.xyz; gl_Position = projectionMatrix * p; }',
-      fragmentShader: 'uniform vec3 col; uniform float k, len; varying vec3 vN, vV; varying float vD; void main(){ float f = smoothstep(0.0, 1.0, pow(abs(dot(normalize(vN), normalize(vV))), 2.6)), d = clamp(abs(vD) / len, 0.0, 1.0); gl_FragColor = vec4(col * k * f * pow(1.0 - d, 1.6), 1.0); }' })); m.frustumCulled = false; m.renderOrder = 3; return m; };
+      fragmentShader: 'uniform vec3 col; uniform float k, len; varying vec3 vN, vV; varying float vD; void main(){ float f = smoothstep(0.0, 1.0, pow(clamp(abs(dot(normalize(vN + 1e-6), normalize(vV))), 0.0, 1.0), 2.6)), d = clamp(abs(vD) / len, 0.0, 1.0); gl_FragColor = vec4(col * k * f * pow(1.0 - d, 1.6), 1.0); }' })); m.frustumCulled = false; m.renderOrder = 3; return m; };
   // ── the flat cut-out trees: they take the map's light, sway, glow when the sun is behind them ──
   G.treeLight = m => { m.userData.tl = 1; m.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vTW; varying float vTH, vTR; uniform float uGT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>

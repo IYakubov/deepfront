@@ -2738,13 +2738,12 @@ function animSurfaces(v, dt) {
   const kk = 1 - Math.exp(-d * 9);
   for (const key in target) { const s = S[key]; if (!s) continue; s.a += (target[key] - s.a) * kk; s.pv.quaternion.setFromAxisAngle(s.axis, s.a); }
 }
-// a jet afterburner: layer 0 the long outer plume, 1 the bright core with shock diamonds, 2 the glowing nozzle disc.
+// a jet afterburner: layer 0 the long outer plume, 1 the bright core, 2 the glowing nozzle disc.
 // Colour runs white-hot at the nozzle → orange → pink-violet and fades out; the edges are soft, and it flickers.
 function afterburnerMat(U, layer) {
   const plume = layer === 1 ? `
-        vec3 c = mix(vec3(1.0, 0.97, 0.9), vec3(1.0, 0.62, 0.22), smoothstep(0.1, 0.7, t));
-        float dia = 0.6 + 0.4 * smoothstep(0.3, 1.0, sin(t * 3.14159 * 6.0 - 1.2)) * min(p, 1.0);   // shock diamonds
-        float a = (1.0 - smoothstep(0.35, 1.0, t)) * edge * dia;` : `
+        vec3 c = mix(vec3(1.0, 0.72, 0.36), vec3(1.0, 0.42, 0.12), smoothstep(0.0, 0.6, t));
+        float a = pow(1.0 - t, 1.3) * edge * 0.8;` : `
         vec3 c = mix(vec3(1.0, 0.7, 0.3), vec3(1.0, 0.35, 0.15), smoothstep(0.0, 0.4, t));
         c = mix(c, vec3(0.85, 0.25, 0.55), smoothstep(0.35, 0.85, t));
         float a = (1.0 - smoothstep(0.15, 1.0, t)) * edge * 0.75;`;
@@ -2752,8 +2751,8 @@ function afterburnerMat(U, layer) {
         float r = length(vUv - 0.5) * 2.0;
         vec3 c = mix(vec3(1.0, 0.95, 0.85), vec3(1.0, 0.45, 0.1), smoothstep(0.2, 1.0, r));
         gl_FragColor = vec4(c * (0.6 + p * 0.9), (1.0 - smoothstep(0.75, 1.0, r)) * (0.35 + p * 0.65));` : `
-        float t = vUv.y;                                                   // 0 at the nozzle, 1 at the tip
-        float edge = pow(vFace, ${layer ? '1.2' : '2.0'});                 // soft silhouette
+        float t = clamp(vUv.y, 0.0, 1.0);                                  // 0 at the nozzle, 1 at the tip
+        float edge = pow(clamp(vFace, 0.0, 1.0), ${layer ? '1.2' : '2.0'});                 // soft silhouette
         float fl = 0.85 + 0.15 * sin(t * 23.0 - time * 47.0) * sin(time * 31.0 + t * 7.0);   // flicker
         ${plume}
         gl_FragColor = vec4(c * fl * (${layer ? '0.4 + p * 0.45' : '0.35 + p * 0.5'}), a * fl * (0.25 + p * 0.6));`;
