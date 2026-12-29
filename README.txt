@@ -50,5 +50,5 @@ V anywhere: the greyscale camera, enemy machines white, no names or health bars;
 
 ГРАФИКА (deepfront only, public/gfx.js): baked HDR skies (public/sky, one per map, rendered with our own ray-marcher), sky lighting,
 procedural noise with normal / roughness / occlusion maps, eroded mountains, Gerstner waves with planar reflections, volumetric clouds and
-light, atmospheric scattering, soft shadows, subsurface light, new particles, colour grade. Quality: АВТО / НИЗКАЯ / СРЕДНЯЯ / ВЫСОКАЯ / УЛЬТРА in the
-main menu and in the pause menu; АВТО steps down by itself when frames get slow.
+light, atmospheric scattering, soft shadows, subsurface light, new particles, colour grade. Always at the highest quality (УЛЬТРА); there is no
+quality menu. When frames get slow only the picture's resolution is lowered.

@@ -1702,7 +1702,7 @@ const STORM = { rain: null, seeds: null, lights: [], search: [], head: null, fla
   rain.frustumCulled = false; rain.visible = false; rain.renderOrder = 2; scene.add(rain);
   STORM.rain = rain;
   const head = new THREE.SpotLight(0xfff2d0, 0, 140, 0.42, 0.5, 1.2); head.visible = false; scene.add(head, head.target);
-  STORM.head = head; STORM.beam = GFX.beam(70, 9, 0xfff2d0, 0.10); STORM.beam.visible = false; scene.add(STORM.beam);
+  STORM.head = head; STORM.beam = GFX.beam(48, 13, 0xfff2d0, 0.035); STORM.beam.visible = false; scene.add(STORM.beam);
 })();
 // called right after buildWorld: lamps and searchlights for this map (they live in the world group)
 function stormSetup() {
@@ -1733,15 +1733,15 @@ function updateStorm(dt) {
     q.a += dt * 0.35;
     const B = BASES[q.team], sx = q.team ? -1 : 1;
     q.s.target.position.set(B.x + sx * (330 + Math.sin(q.a * 0.7) * 120), 0, B.z + Math.sin(q.a) * 320);
-    q.s.target.updateMatrixWorld(); q.beam.lookAt(2 * q.beam.position.x - q.s.target.position.x, 2 * q.beam.position.y - q.s.target.position.y, 2 * q.beam.position.z - q.s.target.position.z);
+    q.s.target.updateMatrixWorld(); q.beam.lookAt(q.s.target.position);
   }
   // my headlights
   const v = myVehicle(), h = STORM.head;
   if (v && v.alive && mode === 'drive' && !mySeat && ['tank', 'jeep', 'moto', 'icbm'].includes(v.type)) {
     h.intensity = 160;
-    h.position.set(v.pos.x + Math.sin(v.h) * 3, v.pos.y + 2.2, v.pos.z + Math.cos(v.h) * 3);
+    const hl = v.type === 'tank' ? 4.1 : v.type === 'moto' ? 1.2 : 2.4; h.position.set(v.pos.x + Math.sin(v.h) * hl, v.pos.y + 1, v.pos.z + Math.cos(v.h) * hl);      // at the front of the hull, below the gun
     h.target.position.set(v.pos.x + Math.sin(v.h) * 40, v.pos.y - 2, v.pos.z + Math.cos(v.h) * 40); h.target.updateMatrixWorld();
-    STORM.beam.visible = true; STORM.beam.position.copy(h.position); STORM.beam.lookAt(2 * h.position.x - h.target.position.x, 2 * h.position.y - h.target.position.y, 2 * h.position.z - h.target.position.z);
+    STORM.beam.visible = true; STORM.beam.position.copy(h.position); STORM.beam.lookAt(h.target.position);
   } else { h.intensity = 0; STORM.beam.visible = false; }
   // lightning: two or three quick flashes every 12–30 s, thunder a moment later
   STORM.nextFlash -= dt;
@@ -8844,20 +8844,7 @@ function updateBaseAlarm(now) {
   audio.siren(baseAlarm);
 }
 let last = performance.now(), menuAngle = 0, listT = 0;
-// ── graphics quality: «АВТО» starts from what the graphics card can take and steps down when frames get slow ──
-function saveGfx() { try { localStorage.setItem('df_gfx', GFX.auto ? 'auto' : GFX_LEVELS[GFX.level].id); if (GFX.auto) localStorage.setItem('df_gfx_auto', GFX_LEVELS[GFX.level].id); } catch (e) {} }
-{
-  let want = 'auto', last = null; try { want = localStorage.getItem('df_gfx') || 'auto'; last = localStorage.getItem('df_gfx_auto'); } catch (e) {}
-  const byId = id => GFX_LEVELS.findIndex(l => l.id === id);
-  let gpu = ''; try { const gl = renderer.getContext(), x = gl.getExtension('WEBGL_debug_renderer_info'); gpu = x ? String(gl.getParameter(x.UNMASKED_RENDERER_WEBGL)) : ''; } catch (e) {}
-  const guess = MOBILE ? 0 : /Intel|Mali|Adreno|PowerVR|Basic Render|SwiftShader|llvmpipe|Radeon\(TM\) Graphics|Vega \d\b/i.test(gpu) ? 1 : 2;
-  GFX.onLevel = () => { if (world && world.treeState) for (const im of world.treeState.far) im.castShadow = !!GFX.treeShadow; for (const b of document.querySelectorAll('.gfxq button')) b.classList.toggle('on', b.dataset.q === (GFX.auto ? 'auto' : GFX_LEVELS[GFX.level].id)); };
-  const st = document.createElement('style'); st.textContent = `.gfxq{margin-top:16px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}.gfxq b{flex-basis:100%;font-size:10px;letter-spacing:.18em;opacity:.6}.gfxq button{flex:1;padding:9px 6px;border-radius:9px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.05);color:inherit;font:800 9px Unbounded,system-ui;letter-spacing:.04em;cursor:pointer}.gfxq button:hover{background:rgba(255,255,255,.12)}.gfxq button.on{background:var(--acc);border-color:var(--acc);color:#14160f}`; document.head.appendChild(st);
-  for (const sel of ['#pause .card', '#menu .card']) { const card = document.querySelector(sel); if (!card) continue; const d = document.createElement('div'); d.className = 'gfxq';
-    d.innerHTML = '<b>ГРАФИКА</b>' + [['auto', 'АВТО'], ...GFX_LEVELS.map(l => [l.id, l.name])].map(([id, n]) => `<button type="button" data-q="${id}">${n}</button>`).join(''); card.appendChild(d);
-    d.onclick = e => { const q = e.target.dataset && e.target.dataset.q; if (!q) return; if (q === 'auto') GFX.setLevel(guess, true); else GFX.setLevel(byId(q), false); saveGfx(); }; }
-  if (want !== 'auto' && byId(want) >= 0) GFX.setLevel(byId(want), false); else GFX.setLevel(last && byId(last) >= 0 ? Math.min(guess, byId(last)) : guess, true);
-}
+GFX.setLevel(GFX_LEVELS.length - 1);          // always the highest quality, for everyone
 // keep the frame rate up: if frames get slow, draw fewer pixels (and go back up when there is room)
 const RES_STEPS = (MOBILE ? [1, 0.85, 0.72, 0.62, 0.55, 0.5] : [1.5, 1.25, 1, 0.85, 0.72, 0.62]).filter(r => r <= Math.max(1, Math.min(devicePixelRatio, 1.5)) + 1e-6);
 let resI = 0, resAcc = 0, resN = 0, resHold = 0;
@@ -8866,7 +8853,6 @@ function adaptRes(dt) {
   resAcc += dt; resN++; resHold -= dt;
   if (resAcc < 2) return;
   const avg = resAcc / resN; resAcc = 0; resN = 0;
-  if (avg > 0.021 && GFX.auto && GFX.level > 0 && RES_STEPS[resI] <= 1) { GFX.setLevel(GFX.level - 1, true); saveGfx(); resHold = 20; return; }   // already at plain resolution: drop to a lighter quality level first
   if (avg > 0.021 && resI < RES_STEPS.length - 1) resI++;                    // under ~48 fps: one step down
   else if (avg < 0.0125 && resI > 0 && resHold <= 0) resI--;                // over 80 fps: one step back up
   else return;
