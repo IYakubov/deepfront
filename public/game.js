@@ -5704,6 +5704,7 @@ function blocked(x, z, r, self) {
     if (dn < r + rr && !(sp && dn > Math.hypot(cx - o.pos.x, cz - o.pos.z) + 1e-3)) return true;
   }
   if (MAP_ID === 'ruins') return Math.abs(x) > RUINS_C.WX + 50 || Math.abs(z) > RUINS_C.WZ + 50;   // «Руины»: the edge is 50 m outside the wall
+  if (ISLE()) return Math.abs(x) > MAP_X + 430 || Math.abs(z) > MAP_Z + 430;       // the islands end in open sea: the water stops you, not a line on the beach
   return Math.abs(x) > MAP_X - 60 || z < -MAP_Z + 60 || z > MAP_Z;
 }
 // gravity on slopes for ground machines: going uphill costs speed, downhill adds it; on a slope steeper
