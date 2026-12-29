@@ -52,3 +52,5 @@ V anywhere: the greyscale camera, enemy machines white, no names or health bars;
 procedural noise with normal / roughness / occlusion maps, eroded mountains, Gerstner waves with planar reflections, volumetric clouds and
 light, atmospheric scattering, soft shadows, subsurface light, new particles, colour grade. Always at the highest quality (УЛЬТРА); there is no
 quality menu. When frames get slow only the picture's resolution is lowered.
+Trees (public/trees): pictures of generated pines, oaks and a birch, three crossed cards per tree. Rendered from ez-tree by Daniel Greenheck
+(github.com/dgreenheck/ez-tree, MIT licence). «Долина» has a mixed forest, the other maps pines only.

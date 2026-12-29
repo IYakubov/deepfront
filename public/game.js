@@ -2276,7 +2276,7 @@ const modelWaiters = [];
 function whenModels(fn) { if (modelsDone) fn(); else modelWaiters.push(fn); }
 {
   const L = new GLTFLoader(); L.setMeshoptDecoder(MeshoptDecoder);
-  const names = ['tank', 'jet', 'ship', 'jeep', 'drone', 'soldier', 'tree2', 'tank_lo', 'jet_lo', 'ship_lo', 'jeep_lo', 'drone_lo',
+  const names = ['tank', 'jet', 'ship', 'jeep', 'drone', 'soldier', 'tank_lo', 'jet_lo', 'ship_lo', 'jeep_lo', 'drone_lo',
     'country', 'country_lo', 'abandoned', 'abandoned_lo', 'moto', 'moto_lo', 'l9', 'l9_lo', 'harley', 'harley_lo', 'shotgun', 'b2', 'b2_lo', 'b2bomb', 'shell', 'heli', 'heli_lo', 'dog', 'dino', 'goose', 'uav', 'kv2'];
   let left = names.length;
   const prog = Object.fromEntries(names.map(n => [n, 0]));
@@ -2291,7 +2291,7 @@ function whenModels(fn) { if (modelsDone) fn(); else modelWaiters.push(fn); }
   };
   // a model that fails to download (e.g. the server was restarting) is tried again, up to 5 times, before
   // the game gives up on it and keeps the plain built-in shape for that machine
-  const get = (n, tries) => L.load('models/' + n + '.glb?v=' + ASSET_V + (tries ? '&r=' + tries : ''), gl => { gl.scene.updateMatrixWorld(true); MODELS[n] = gl.scene; if (/^(country|abandoned)/.test(n)) surfAll(gl.scene, 1); else if (/^(soldier|dog|dino|goose)$/.test(n)) surfAll(gl.scene, 0, 2); else if (n !== 'tree2') surfAll(gl.scene, 3); prog[n] = 1; showProg(); done(); },
+  const get = (n, tries) => L.load('models/' + n + '.glb?v=' + ASSET_V + (tries ? '&r=' + tries : ''), gl => { gl.scene.updateMatrixWorld(true); MODELS[n] = gl.scene; if (/^(country|abandoned)/.test(n)) surfAll(gl.scene, 1); else if (/^(soldier|dog|dino|goose)$/.test(n)) surfAll(gl.scene, 0, 2); else surfAll(gl.scene, 3); prog[n] = 1; showProg(); done(); },
     x => { if (x && x.total) { prog[n] = Math.min(0.99, x.loaded / x.total); showProg(); } },
     e => { if (tries < 5) { setTimeout(() => get(n, tries + 1), 1200 * (tries + 1)); return; } console.warn('model failed', n, e); prog[n] = 1; done(); });
   for (const n of names) get(n, 0);
@@ -4229,51 +4229,26 @@ function floatGeo(src) {
   if (src.index) g.setIndex(Array.from(src.index.array));
   return g;
 }
+// every tree is a photograph of a detailed 3D tree (15–20 thousand triangles, made with ez-tree, MIT licence) on three
+// flat cards: front, side and from above. [picture width, crown width from above (both for a tree 1 m tall), height of
+// the crown card, lowest and tallest tree in metres, share in the mixed forest, a pine?]
+const TREE_PICS = { p1: [1.020, 0.667, 0.30, 11, 18, 3, 1], p2: [1.020, 0.680, 0.30, 12, 20, 3, 1], p3: [1.020, 0.511, 0.25, 10, 17, 2, 1], o1: [1.370, 1.370, 0.55, 8, 13, 2, 0], o2: [1.020, 0.895, 0.55, 9, 15, 2, 0], b1: [1.020, 0.531, 0.60, 9, 15, 2, 0] };
+const TREE_WAIT = []; let TREE_ASKED = false;
 function prepTrees() {
-  for (const [name, h0, h1] of [['tree2', 10, 17]]) {            // pines only
-    const src = MODELS[name]; if (!src) continue;
-    src.updateMatrixWorld(true);
-    const b = new THREE.Box3().setFromObject(src), size = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
-    const unit = 1 / size.y;                                   // geometry for a tree 1 m tall, base at the origin
-    const parts = [];
-    src.traverse(o => {
-      if (!o.isMesh) return;
-      const geo = floatGeo(o.geometry);
-      geo.applyMatrix4(o.matrixWorld); geo.translate(-c.x, -b.min.y, -c.z); geo.scale(unit, unit, unit);
-      geo.computeBoundingSphere();
-      const mat = o.material.clone(); mat.envMapIntensity = 0.5;
-      if (mat.map) mat.alphaTest = Math.max(mat.alphaTest, 0.4);
-      camFade(mat, 3, 10);
-      parts.push({ geo, mat });
-    });
-    // impostor: orthographic side and top views of the tree, rendered once
-    const S = Math.max(size.x, size.z, size.y), T = Math.max(size.x, size.z);
-    const sc = new THREE.Scene();
-    sc.add(new THREE.HemisphereLight(0xe4ecf2, 0x8a8a78, 2.6));
-    const dl = new THREE.DirectionalLight(0xfff0d8, 1.4); dl.position.set(0.6, 1, 0.8); sc.add(dl);
-    sc.add(src.clone(true));
-    const snap = cam => {
-      const rt = new THREE.WebGLRenderTarget(256, 256);
-      rt.texture.generateMipmaps = true; rt.texture.minFilter = THREE.LinearMipmapLinearFilter; rt.texture.anisotropy = 4;
-      const prevRT = renderer.getRenderTarget(), prevCol = renderer.getClearColor(new THREE.Color()), prevA = renderer.getClearAlpha();
-      renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear(); renderer.render(sc, cam);
-      renderer.setRenderTarget(prevRT); renderer.setClearColor(prevCol, prevA);
-      return GFX.treeLight(new THREE.MeshBasicMaterial({ map: rt.texture, alphaTest: 0.45, side: THREE.DoubleSide, color: 0xd8d8d8 }));
-    };
-    const side = new THREE.OrthographicCamera(-S / 2, S / 2, S, 0, 0.1, S * 10);
-    side.position.set(c.x, b.min.y, c.z + S * 3); side.lookAt(c.x, b.min.y, c.z);
-    const top = new THREE.OrthographicCamera(-T / 2, T / 2, T / 2, -T / 2, 0.1, size.y * 4);
-    top.up.set(0, 0, -1); top.position.set(c.x, b.max.y + size.y, c.z); top.lookAt(c.x, b.min.y, c.z);
-    const sideMat = snap(side), topMat = snap(top);
-    const w = S * unit, tw = T * unit, quads = [];
-    for (const ry of [0, Math.PI / 2]) { const q = new THREE.PlaneGeometry(w, w); q.translate(0, w / 2, 0); q.rotateY(ry); quads.push(q); }
-    const tq = new THREE.PlaneGeometry(tw, tw); tq.rotateX(-Math.PI / 2); tq.translate(0, 0.62, 0); quads.push(tq);
-    const ig = mergeGeometries(quads, true);
-    const nr = ig.attributes.normal; for (let i = 0; i < nr.count; i++) nr.setXYZ(i, 0, 1, 0);
-    const imat = [sideMat, sideMat, topMat];
-    TREE_KINDS.push({ parts, imp: { geo: ig, mat: imat }, h0, h1 });
-  }
-  treeTint();
+  if (TREE_ASKED) return; TREE_ASKED = true;
+  const L = new THREE.TextureLoader(), pic = (n, i) => L.loadAsync(`trees/${n}_${i}.webp?v=${ASSET_V}`).then(t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return GFX.treeLight(new THREE.MeshBasicMaterial({ map: t, alphaTest: 0.42, side: THREE.DoubleSide, color: 0xd8d8d8 }), i === 2); });
+  Promise.all(Object.keys(TREE_PICS).map(n => Promise.all([0, 1, 2].map(i => pic(n, i))).then(mat => ({ n, mat })))).then(all => {
+    for (const { n, mat } of all) {
+      const [w, tw, ty, h0, h1, share, pine] = TREE_PICS[n], quads = [];
+      for (const ry of [0, Math.PI / 2]) {      // the card is cut to the tree itself, without the empty margins of the picture
+        const cw = Math.min(w, tw), q = new THREE.PlaneGeometry(cw, 1), uv = q.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, 0.5 + (uv.getX(i) - 0.5) * cw / w, uv.getY(i) / w);
+        q.translate(0, 0.5, 0); q.rotateY(ry); quads.push(q); }
+      const tq = new THREE.PlaneGeometry(tw, tw); tq.rotateX(-Math.PI / 2); tq.translate(0, ty, 0); quads.push(tq);
+      const geo = mergeGeometries(quads, true), nr = geo.attributes.normal; for (let i = 0; i < nr.count; i++) nr.setXYZ(i, 0, 1, 0);
+      TREE_KINDS.push({ parts: [], imp: { geo, mat }, h0, h1, share, pine });
+    }
+    treeTint(); for (const f of TREE_WAIT.splice(0)) f();
+  }).catch(e => { TREE_ASKED = false; console.warn('trees', e); });
 }
 // the cut-out trees ignore the light: dim them on the night map
 function treeTint() { for (const k of TREE_KINDS) for (const m of k.imp.mat) m.color.setHex(GFX.look.tree); }
@@ -4285,9 +4260,11 @@ function plantTrees(group, trees, proc) {
     st.model = true;
     if (proc) { group.remove(proc); proc.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
     const dummy = new THREE.Object3D(), K = TREE_KINDS.length;
+    // «Долина» is a mixed forest, the winter and night maps have pines only
+    const mix = []; TREE_KINDS.forEach((q, k) => { if (q.pine || MAP_ID === 'valley') for (let i = 0; i < q.share; i++) mix.push(k); });
     const byCell = new Map(), perKind = Array.from({ length: K }, () => []);
     for (const t of trees) {
-      const k = Math.floor(t.r * 997) % K, kind = TREE_KINDS[k];
+      const k = mix[Math.floor(t.r * 997) % mix.length], kind = TREE_KINDS[k];
       const h = kind.h0 + (kind.h1 - kind.h0) * Math.min(1, Math.max(0, (t.s - 0.8) / 0.8));
       dummy.position.set(t.x, t.y - 0.3, t.z); dummy.rotation.set(0, t.r, 0); dummy.scale.setScalar(h); dummy.updateMatrix();
       const key = Math.floor(t.x / TREE_CELL) + ',' + Math.floor(t.z / TREE_CELL);
@@ -4312,10 +4289,11 @@ function plantTrees(group, trees, proc) {
       const im = new THREE.InstancedMesh(kind.imp.geo, kind.imp.mat, Math.max(1, perKind[k].length));
       im.count = 0; im.frustumCulled = false; group.add(im); return im;
     });
+    st.far.forEach((im, k) => { im.visible = perKind[k].length > 0; });
     st.dirty = true;
     updateTrees(true);
   };
-  if (TREE_KINDS.length) build(); else whenModels(build);
+  if (TREE_KINDS.length) build(); else TREE_WAIT.push(build);
   return st;
 }
 function updateTrees(force) {
