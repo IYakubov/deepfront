@@ -47,3 +47,8 @@ FILES
 Clicking the row takes it over by hand (W thrust, flies after the mouse; P — back to patrol, H — home, X — hand it
 to the autopilot). ПВО doesn't see it; an aircraft's radar does (2.6 km), and homing rockets hunt it like a drone.
 V anywhere: the greyscale camera, enemy machines white, no names or health bars; wheel zooms, V / Esc closes.
+
+ГРАФИКА (deepfront only, public/gfx.js): baked HDR skies (public/sky, one per map, rendered with our own ray-marcher), sky lighting,
+procedural noise with normal / roughness / occlusion maps, eroded mountains, Gerstner waves with planar reflections, volumetric clouds and
+light, atmospheric scattering, soft shadows, subsurface light, new particles, colour grade. Quality: АВТО / НИЗКАЯ / СРЕДНЯЯ / ВЫСОКАЯ / УЛЬТРА in the
+main menu and in the pause menu; АВТО steps down by itself when frames get slow.
