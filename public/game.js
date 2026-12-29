@@ -2698,7 +2698,7 @@ attribute vec2 aTrk; uniform float uTrkOff; uniform float uTrkLen; uniform vec2 
   { const f = mat.onBeforeCompile; mat.onBeforeCompile = sh => { f(sh); gfxHook(sh, mat.userData); }; }
   mat.customProgramCacheKey = () => 'trk' + T.L.toFixed(4) + gfxKey(mat);
   mesh.material = mat;
-  return { mat, uOff, k: T.sign / T.unit, L: T.L };
+  return { mesh, mat, uOff, k: T.sign / T.unit, L: T.L };
 }
 
 // ── per-type fitting ──
@@ -4842,6 +4842,32 @@ function updateRemote(v, dt, now) {
   v.h = wrap(v.h + wrap(v.th - v.h) * k); v.p += (v.tp - v.p) * k; v.r += (v.tr - v.r) * k; v.speed = v.tspeed;
 }
 const _q = new THREE.Quaternion();
+// ── suspension: the body sits on springs. Pulling away lifts the nose and squats the tail, braking dips the nose,
+// and at a steady speed it settles level again. Wheels and tracks stay on the ground: they hang on their own group
+// that undoes the body's pitch. [how much, how far at most (rad), spring speed, damping]
+const SUSP = { tank: [0.0085, 0.055, 6.5, 0.38], kv2: [0.011, 0.045, 4.6, 0.42], jeep: [0.0075, 0.065, 8, 0.34], l9: [0.0065, 0.05, 8.5, 0.4], moto: [0.003, 0.02, 9, 0.45], icbm: [0.006, 0.014, 4, 0.5] };
+const _sq1 = new THREE.Quaternion(), _sq2 = new THREE.Quaternion(), _se = new THREE.Euler(0, 0, 0, 'YXZ');
+function suspension(v, dt) {
+  const S = SUSP[v.skin] || SUSP[v.type]; if (!S) return 0;
+  const vis = v.vis;
+  if (v.dead || !v.alive || dt <= 0) { v.suQ = v.suV = v.suA = 0; v.suS = v.speed; }
+  else {
+    const a = Math.max(-25, Math.min(25, (v.speed - (v.suS ?? v.speed)) / dt)); v.suS = v.speed;
+    v.suA = (v.suA || 0) + (a - (v.suA || 0)) * Math.min(1, dt * 9);                              // smoothed: other players' speeds arrive in steps
+    const want = Math.max(-S[1], Math.min(S[1], v.suA * S[0])), n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
+    for (let i = 0; i < n; i++) { v.suV = (v.suV || 0) + ((want - (v.suQ || 0)) * S[2] * S[2] - 2 * S[3] * S[2] * (v.suV || 0)) * h; v.suQ = (v.suQ || 0) + v.suV * h; }
+    if (Math.abs(v.suQ) < 2e-4 && Math.abs(v.suV) < 2e-3 && Math.abs(v.suA) < 0.02) v.suQ = v.suV = v.suA = 0;
+  }
+  if (!vis.gear0 && vis.model && v.type !== 'moto' && v.type !== 'icbm') {                          // gather the running gear once the real model is in
+    const u = vis.gear0 = new THREE.Group(); vis.g.add(u); vis.g.updateWorldMatrix(true, false);
+    const st = vis.steerers || []; for (const o of st) u.attach(o);
+    for (const w of vis.wheels || []) if (!st.includes(w.parent)) u.attach(w);
+    for (const t of vis.trk || []) if (t.mesh) { u.attach(t.mesh); if (vis.hiParts) { vis.hiParts.push(t.mesh); t.mesh.visible = !vis.lo; } }
+    vis.g._sig = null;
+  }
+  if (vis.gear0) vis.gear0.quaternion.copy(_sq1.setFromEuler(_se.set(-(v.p + v.suQ), 0, v.r)).invert()).multiply(_sq2.setFromEuler(_se.set(-v.p, 0, v.r)));
+  return v.suQ;
+}
 function updateVis(v, dt) {
   const g = v.vis.g;
   if (v.vis.prop) {                                          // the UAV's propeller: spins up when it moves or flies
@@ -4852,11 +4878,12 @@ function updateVis(v, dt) {
   }
   g.position.copy(v.pos);
   if (v.type === 'ship') g.position.y = Math.sin(performance.now() / 900 + v.n) * 0.25;
-  g.rotation.set(-v.p, v.type === 'soldier' && !v.dead ? v.aimYaw : v.h, v.r);
+  const sq = suspension(v, dt);
+  g.rotation.set(-(v.p + sq), v.type === 'soldier' && !v.dead ? v.aimYaw : v.h, v.r);
   const rel = wrap(v.aimYaw - v.h);
   if (v.type === 'tank') {
     v.vis.turret.rotation.y = rel;
-    v.vis.gun.rotation.x = -(v.aimPitch - v.p * Math.cos(rel));
+    v.vis.gun.rotation.x = -(v.aimPitch - (v.p + sq) * Math.cos(rel));          // the gun is stabilised: the hull rocks under it
     // each side runs at its own speed: driving speed, plus the turn (turning right on the spot: left side forward, right side back)
     const yawRate = v._visH == null || dt <= 0 ? 0 : wrap(v.h - v._visH) / dt; v._visH = v.h;
     const half = v.skin === 'kv2' ? 1.35 : 1.45, sL = v.speed - yawRate * half, sR = v.speed + yawRate * half;
@@ -4918,7 +4945,7 @@ function updateVis(v, dt) {
   // matrices only when the machine (or a part of it) moved: most of the ~40 machines stand parked,
   // and recomputing their thousands of model nodes every frame cost more than drawing them
   if (!g._vehUMW) { g._vehUMW = true; g.updateMatrixWorld = vehMatrixWorld; }
-  const sig = v.pos.x + v.pos.y * 3.1 + v.pos.z * 7.3 + v.h * 11 + v.p * 13 + v.r * 17 + v.aimYaw * 19 + v.aimPitch * 23 + (v.wheelA || 0) * 29 + (v.steerV || 0) * 31 + (v.f2 || 0) * 37 + (v.walkA || 0) * 41 + (v.vis.lo ? 43 : 0) + (v.air ? 47 : 0) + (v.speed || 0) * 53;
+  const sig = sq * 53 + v.pos.x + v.pos.y * 3.1 + v.pos.z * 7.3 + v.h * 11 + v.p * 13 + v.r * 17 + v.aimYaw * 19 + v.aimPitch * 23 + (v.wheelA || 0) * 29 + (v.steerV || 0) * 31 + (v.f2 || 0) * 37 + (v.walkA || 0) * 41 + (v.vis.lo ? 43 : 0) + (v.air ? 47 : 0) + (v.speed || 0) * 53;
   if (sig !== g._sig || v.type === 'ship' || v.type === 'drone' || v.dead || --g._refresh <= 0) {
     g._sig = sig; g._refresh = 50 + (v.n * 7) % 30;          // a full refresh now and then anyway
     g.updateMatrixWorld(true);
