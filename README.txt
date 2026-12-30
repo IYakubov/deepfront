@@ -54,3 +54,5 @@ light, atmospheric scattering, soft shadows, subsurface light, new particles, co
 quality menu. When frames get slow only the picture's resolution is lowered.
 LIGHT MODE: chosen by itself on old video cards, or after the game stays under 25 fps with the resolution already lowered (remembered for two weeks).
 An old card next to better built-in graphics is passed over. In the address: ?info shows the video card, FPS and mode; ?lite=1 / ?lite=0 force it.
+Trees (public/trees): pictures of generated pines, oaks and a birch, three crossed cards per tree. Rendered from ez-tree by Daniel Greenheck
+(github.com/dgreenheck/ez-tree, MIT licence). «Долина» has a mixed forest, the other maps pines only.
