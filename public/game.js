@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { createGfx, particles, hook as gfxHook, gkey as gfxKey, surf, surfAll, smoothGround, groundMaterial, seaMaterial, seaGeometry, erodeGrid, LEVELS as GFX_LEVELS } from './gfx.js';
+import { createGfx, particles, hook as gfxHook, gkey as gfxKey, surf, surfAll, smoothGround, groundMaterial, seaMaterial, seaGeometry, erodeGrid, LEVELS as GFX_LEVELS, GPU, LITE } from './gfx.js';
 
 const socket = io({ transports: ['websocket', 'polling'] });
 const $ = id => document.getElementById(id);
@@ -479,7 +479,7 @@ const _a1 = new THREE.Vector3(), _a2 = new THREE.Vector3();
 
 // ═══════════ THREE SETUP ═══════════
 const canvas = $('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: GPU.pref });
 renderer.setPixelRatio(Math.min(devicePixelRatio, MOBILE ? 1 : 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -8843,30 +8843,42 @@ function updateBaseAlarm(now) {
   audio.siren(baseAlarm);
 }
 let last = performance.now(), menuAngle = 0, listT = 0;
-GFX.setLevel(GFX_LEVELS.length - 1);          // always the highest quality, for everyone
+GFX.setLevel(LITE ? 0 : GFX_LEVELS.length - 1);          // the highest quality; the light mode on computers that can't draw it
 // keep the frame rate up: if frames get slow, draw fewer pixels (and go back up when there is room)
-const RES_STEPS = (MOBILE ? [1, 0.85, 0.72, 0.62, 0.55, 0.5] : [1.5, 1.25, 1, 0.85, 0.72, 0.62]).filter(r => r <= Math.max(1, Math.min(devicePixelRatio, 1.5)) + 1e-6);
-let resI = 0, resAcc = 0, resN = 0, resHold = 0;
-function adaptRes(dt) {
+const RES_STEPS = (MOBILE ? [1, 0.85, 0.72, 0.62, 0.55, 0.5] : LITE ? [1, 0.85, 0.72, 0.62, 0.5] : [1.5, 1.25, 1, 0.85, 0.72, 0.62]).filter(r => r <= Math.max(1, Math.min(devicePixelRatio, 1.5)) + 1e-6);
+let resI = 0, resAcc = 0, resN = 0, resHold = 0, slowN = 0;
+if (LITE) { renderer.setPixelRatio(RES_STEPS[0]); renderer.setSize(innerWidth, innerHeight, false); }
+function setRes(i) { resI = i; resHold = 20; renderer.setPixelRatio(RES_STEPS[i]); renderer.setSize(innerWidth, innerHeight, false); shadowEvery = LITE || GFX.level === 0 || i >= 2 ? 2 : 1; }
+function adaptRes(dt) {                    // dt: the real time between two frames
   if (document.hidden || dt <= 0) return;
+  if (dt > 1) { resAcc = resN = 0; return; }                                // back from another tab, or a map being built
   resAcc += dt; resN++; resHold -= dt;
   if (resAcc < 2) return;
   const avg = resAcc / resN; resAcc = 0; resN = 0;
-  if (avg > 0.021 && resI < RES_STEPS.length - 1) resI++;                    // under ~48 fps: one step down
-  else if (avg < 0.0125 && resI > 0 && resHold <= 0) resI--;                // over 80 fps: one step back up
-  else return;
-  resHold = 20;
-  renderer.setPixelRatio(RES_STEPS[resI]); renderer.setSize(innerWidth, innerHeight, false);
-  shadowEvery = resI >= 2 ? 2 : 1;          // two steps down: the shadows are redrawn every other frame
+  // under 25 fps for three measurements in a row (6 s) and nothing left to gain from fewer pixels, or under 12 fps: fewer effects
+  slowN = avg > 0.04 ? slowN + 1 : 0;
+  if (GFX.level > 0 && !GPU.forced && slowN >= 3 && (resI === RES_STEPS.length - 1 || avg > 0.083)) {
+    slowN = 0; GFX.setLevel(avg > 0.06 ? 0 : GFX.level - 1); setRes(resI);
+    if (GFX.level === 0) try { localStorage.setItem('df_lite', Date.now()); } catch (e) {}      // the next visit starts in the light mode
+    return;
+  }
+  if (avg > 0.021 && resI < RES_STEPS.length - 1) setRes(resI + 1);          // under ~48 fps: one step down
+  else if (avg < 0.0125 && resI > 0 && resHold <= 0) setRes(resI - 1);      // over 80 fps: one step back up
 }
 // the shadow map costs a second pass over everything near the camera; on a slow computer it is redrawn every other frame
-let shadowEvery = 1, shadowN = 0;
+let shadowEvery = LITE ? 2 : 1, shadowN = 0;
 renderer.shadowMap.autoUpdate = false;
 function shadowTick() { shadowN++; renderer.shadowMap.needsUpdate = shadowEvery === 1 || shadowN % shadowEvery === 0; }
+// ?info in the address: which video card is used, frames per second, quality
+const infoEl = /[?&]info\b/.test(location.search) ? document.body.appendChild(Object.assign(document.createElement('div'), { style: 'position:fixed;left:8px;bottom:8px;z-index:99999;font:600 13px/1.5 monospace;color:#fff;background:#000b;padding:6px 10px;white-space:pre;pointer-events:none' })) : null;
+let infT = 0, infN = 0, infMax = 0;
+function showInfo(d) { infT += d; infN++; infMax = Math.max(infMax, d); if (infT < 1) return; const s = GFX.stats();
+  infoEl.textContent = GPU.name + '\n' + (infN / infT).toFixed(0) + ' FPS, longest frame ' + (infMax * 1000).toFixed(0) + ' ms\n' + s.level + (LITE ? ' (light mode)' : '') + ', ' + renderer.domElement.width + 'x' + renderer.domElement.height; infT = infN = infMax = 0; }
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(0.05, (now - last) / 1000); last = now;
-  if (inGame) adaptRes(dt);
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now;
+  if (inGame) adaptRes(raw);
+  if (infoEl) showInfo(raw);
   if (apPick) drawApMap();
   updateStorm(dt);
   waterUniforms.uTime.value = now / 1000;

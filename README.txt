@@ -52,3 +52,5 @@ V anywhere: the greyscale camera, enemy machines white, no names or health bars;
 procedural noise with normal / roughness / occlusion maps, eroded mountains, Gerstner waves with planar reflections, volumetric clouds and
 light, atmospheric scattering, soft shadows, subsurface light, new particles, colour grade. Always at the highest quality (УЛЬТРА); there is no
 quality menu. When frames get slow only the picture's resolution is lowered.
+LIGHT MODE: chosen by itself on old video cards, or after the game stays under 25 fps with the resolution already lowered (remembered for two weeks).
+An old card next to better built-in graphics is passed over. In the address: ?info shows the video card, FPS and mode; ?lite=1 / ?lite=0 force it.

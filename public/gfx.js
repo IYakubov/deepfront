@@ -16,6 +16,16 @@ export const LEVELS = [
   { id: 'ultra',  name: 'УЛЬТРА',  cloud: 40, msaa: 4, shadow: 4096, tap: 1, ao: 2, refl: 0.6,  reflEvery: 1, vol: 22, bloom: 1, part: 1,   motes: 2000, detail: 1, treeShadow: 1 },
 ];
 
+// ── weak computers: which video card draws the page, and does it need the light mode? ──
+// ?lite=1 / ?lite=0 in the address force it on or off; a computer that could not keep up is remembered for two weeks (game.js, adaptRes)
+const gpuName = pref => { try { const g = document.createElement('canvas').getContext('webgl2', { powerPreference: pref }); if (!g) return ''; const e = g.getExtension('WEBGL_debug_renderer_info'), n = String(g.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : g.RENDERER)); const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); return n; } catch (e) { return ''; } };
+const isWeak = n => /GeForce (GT |G)?[2-7]\d\d[MA]?\b|\bNVS\b|Quadro (K?[46]\d\d|FX)|[^U]HD Graphics|Radeon(\(TM\))? (HD|R5)|SwiftShader|llvmpipe|Basic Render/i.test(n);
+export const GPU = (() => { let pref = 'high-performance', name = gpuName(pref);
+  if (isWeak(name)) { const n = gpuName('low-power'); if (n && n !== name && !isWeak(n)) { pref = 'low-power'; name = n; } }      // an old card next to a better built-in one
+  let lite = isWeak(name); try { if (Date.now() - (+localStorage.getItem('df_lite') || 0) < 12096e5) lite = true; } catch (e) {}
+  const q = /[?&]lite=([01])/.exec(location.search); if (q) lite = q[1] === '1'; return { pref, name, lite, forced: !!q }; })();
+export const LITE = GPU.lite;
+
 // ── the look of each map. az / el: where the sun stands (the same as in the baked sky); k: sky brightness ──
 const LOOK = {
   valley: { az: 52, el: 34, k: 0.50, sun: [3.7, 0xffeccf], hemi: [0.18, 0xbfd4ea, 0x5a5a40], fog: 0xaebcc6, near: 420, far: 3100, gnd: [0.17, 0.17, 0.10], vol: [1.0, 0xffe2b4, 0.0016], disc: 60,
@@ -272,6 +282,9 @@ C.aomap_fragment += `
   #endif
 #endif
 `;
+// light mode: the detail code is left out of the shaders altogether (quicker to compile, too)
+const liteSrc = c => LITE ? c.replace(/uGQ > 0\.5/g, 'false').replace(/uGQ < 0\.5/g, 'true') : c;
+if (LITE) for (const k of ['roughnessmap_pars_fragment', 'roughnessmap_fragment', 'aomap_fragment']) C[k] = liteSrc(C[k]);
 // ── soft shadows: the penumbra widens with the height of whatever casts it ──
 C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(/\/\/ Hardware PCF with LinearFilter[\s\S]*?\) \* 0\.2;/, `
 				vec2 texelSize = vec2( 1.0 ) / shadowMapSize;
@@ -294,7 +307,7 @@ C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(/\/\/ Hardware PCF
 // every standard material gets the shared uniforms; the kind of surface sits in userData (it survives clone())
 export function hook(sh, ud) {
   Object.assign(sh.uniforms, U);
-  const d = (ud.gs || ud.ss ? `#define GFX_SURF ${ud.gs || 0}\n` : '') + (ud.ss ? `#define GFX_SSS ${ud.ss}\n` : '') + '#define GFX_SOFT\n' + (ud.gdef || '');
+  const d = (ud.gs || ud.ss ? `#define GFX_SURF ${ud.gs || 0}\n` : '') + (ud.ss ? `#define GFX_SSS ${ud.ss}\n` : '') + (LITE ? '' : '#define GFX_SOFT\n') + (ud.gdef || '');
   sh.vertexShader = d + sh.vertexShader; sh.fragmentShader = d + sh.fragmentShader;
 }
 THREE.Material.prototype.onBeforeCompile = function (sh) { if (this.isMeshStandardMaterial) hook(sh, this.userData); };
@@ -358,7 +371,7 @@ const GROUND = (id) => {
 };
 export function groundMaterial(m, id) {
   m.flatShading = false; m.userData.gs = 2; if (id === 'ice') m.userData.ss = 3;
-  const old = m.onBeforeCompile, body = GROUND(id);
+  const old = m.onBeforeCompile, body = liteSrc(GROUND(id));
   m.onBeforeCompile = sh => { old.call(m, sh); hook(sh, m.userData); sh.fragmentShader = '#define GFX_GROUND 1\n' + sh.fragmentShader; C_ground(sh, body); };
   m.customProgramCacheKey = () => 'ground3_' + id;
 }
@@ -404,7 +417,7 @@ uniform float uWave;
 vec3 waves( vec2 p, float k, float sp, out vec3 n, out float cr ) {
   vec3 o = vec3( 0.0 ); n = vec3( 0.0 ); cr = 0.0; float t = uGT; float A = uWave * k;
   float L = 62.0, am = 0.42, a = 0.35;
-  for ( int i = 0; i < 8; i ++ ) { vec2 d = vec2( cos( a ), sin( a ) ); float w = 6.28318 / L, f = am * A * ( 1.0 - smoothstep( L * 0.14, L * 0.34, sp ) ), ph = w * dot( d, p ) - sqrt( 9.8 * w ) * t + float( i ) * 1.7; float s = sin( ph ), c = cos( ph ); float q = min( 0.95, 0.75 / ( w * am * 8.0 + 0.001 ) * 0.5 );
+  for ( int i = 0; i < ${LITE ? 4 : 8}; i ++ ) { vec2 d = vec2( cos( a ), sin( a ) ); float w = 6.28318 / L, f = am * A * ( 1.0 - smoothstep( L * 0.14, L * 0.34, sp ) ), ph = w * dot( d, p ) - sqrt( 9.8 * w ) * t + float( i ) * 1.7; float s = sin( ph ), c = cos( ph ); float q = min( 0.95, 0.75 / ( w * am * 8.0 + 0.001 ) * 0.5 );
     o += vec3( d.x * c * f * q, s * f, d.y * c * f * q ); n += vec3( d.x, 0.0, d.y ) * w * f * c; cr += s * f * w * 1.9; L *= 0.665; am *= 0.70; a += ( mod( float( i ), 2.0 ) < 0.5 ? 1.0 : -1.0 ) * ( 0.55 + float( i ) * 0.21 ); }
   return o; }
 float shoal( vec2 p ) { vec2 uv = p / uHeightR.xy + 0.5; if ( uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ) return 1.0; float d = -textureLod( uHeightT, uv, 0.0 ).r; return clamp( 0.10 + d * 0.16, 0.10, 1.0 ); }
