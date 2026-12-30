@@ -23,7 +23,7 @@ const LOOK = {
   ice:    { az: 52, el: 21, k: 0.46, sun: [3.0, 0xffe6cc], hemi: [0.2, 0xbdd2ee, 0x8a98ac], fog: 0xb4c3d2, near: 320, far: 2800, gnd: [0.5, 0.54, 0.6], vol: [0.9, 0xffe0c0, 0.0018], disc: 45,
             atm: [1.0, 0.00013, 130], cl: [0.46, 640, 960, 0.9], wave: 1.15, grade: { exp: 0.86, con: 1.08, sat: 1.0, shadow: [0.93, 0.99, 1.1], high: [1.04, 1.01, 0.97], vig: 0.3 }, tree: 0xc2ccd2, motes: [0xffffff, 0.07, 1.1, 0.9], dust: 0xe6edf4 },
   storm:  { az: 52, el: 42, k: 1.7, sun: [0.75, 0x9db8e0], hemi: [1.0, 0x7a90ae, 0x20262e], fog: 0x18212b, near: 60, far: 940, gnd: [0.012, 0.014, 0.018], vol: [0.25, 0x8fb0e0, 0.004], disc: 0,
-            atm: [0.25, 0.0006, 80], cl: [0.74, 520, 980, 1.6], wave: 2.3, grade: { exp: 2.2, con: 1.0, sat: 0.9, shadow: [0.92, 1.0, 1.12], high: [1.0, 1.0, 1.03], vig: 0.42 }, tree: 0xb8c8c2, motes: null, dust: 0x3a4148 },
+            atm: [0.25, 0.0006, 80], cl: [0.74, 520, 980, 1.6], wave: 2.3, grade: { exp: 2.2, con: 1.0, sat: 0.9, shadow: [0.92, 1.0, 1.12], high: [1.0, 1.0, 1.03], vig: 0.42 }, tree: 0x353f3d, motes: null, dust: 0x3a4148 },
   canyon: { az: 52, el: 40, k: 0.52, sun: [3.9, 0xfff0d6], hemi: [0.16, 0xc6d4e6, 0x8a5a38], fog: 0xc6b9a4, near: 480, far: 3700, gnd: [0.34, 0.22, 0.12], vol: [0.9, 0xffe0b0, 0.0014], disc: 70,
             atm: [0.8, 0.00009, 90], cl: [0.24, 700, 1050, 0.9], wave: 0, grade: { exp: 0.84, con: 1.1, sat: 1.05, shadow: [1.0, 0.99, 1.03], high: [1.04, 1.0, 0.94], vig: 0.3 }, tree: 0xc9b98c, motes: [0xf0d2a0, 0.05, 0.5, 2.4], dust: 0xc9a472 },
   ruins:  { az: 52, el: 27, k: 0.70, sun: [2.7, 0xffdcb0], hemi: [0.2, 0xb8bcc4, 0x5a5146], fog: 0xa39a8c, near: 220, far: 2300, gnd: [0.16, 0.145, 0.12], vol: [1.05, 0xffd6a0, 0.0022], disc: 10,
@@ -774,16 +774,12 @@ export function createGfx({ renderer, scene, camera, sun, hemi, SKY, SUN_DIR, MO
       vertexShader: 'varying vec3 vN, vV; varying float vD; void main(){ vD = position.z; vec4 p = modelViewMatrix * vec4(position, 1.0); vN = normalMatrix * normal; vV = -p.xyz; gl_Position = projectionMatrix * p; }',
       fragmentShader: 'uniform vec3 col; uniform float k, len; varying vec3 vN, vV; varying float vD; void main(){ float f = smoothstep(0.0, 1.0, pow(clamp(abs(dot(normalize(vN + 1e-6), normalize(vV))), 0.0, 1.0), 2.6)), d = clamp(abs(vD) / len, 0.0, 1.0); gl_FragColor = vec4(col * k * f * pow(1.0 - d, 1.6), 1.0); }' })); m.frustumCulled = false; m.renderOrder = 3; return m; };
   // ── the flat cut-out trees: they take the map's light, sway, glow when the sun is behind them ──
-  G.treeLight = (m, top) => { m.userData.tl = 1; m.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
+  G.treeLight = m => { m.userData.tl = 1; m.onBeforeCompile = sh => { Object.assign(sh.uniforms, U);
     sh.vertexShader = 'varying vec3 vTW; varying float vTH, vTR; uniform float uGT;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
       { vec3 b = instanceMatrix[3].xyz; vTR = fract( sin( dot( b.xz, vec2( 12.98, 78.23 ) ) ) * 43758.5 ); vTH = position.y; float w = sin( uGT * 1.3 + b.x * 0.05 + vTR * 6.0 ) * 0.014 + sin( uGT * 3.1 + b.z * 0.2 ) * 0.005; transformed.x += w * position.y * position.y; }`).replace('#include <project_vertex>', '#include <project_vertex>\nvTW = ( modelMatrix * instanceMatrix * vec4( transformed, 1.0 ) ).xyz;');
-    sh.fragmentShader = 'varying vec3 vTW; varying float vTH, vTR; uniform vec3 uAmb;\n' + SKY_GLSL + sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb = scatter( gl_FragColor.rgb, vTW, fogNear, fogFar );').replace('#include <map_fragment>', `float tD = distance( cameraPosition, vTW );
-      ${top ? 'if ( abs( cameraPosition.y - vTW.y ) < 0.42 * tD ) discard;' : ''}
-      #include <map_fragment>
-      if ( diffuseColor.a < 0.42 ) discard;
-      if ( tD < 8.0 && fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) > ( tD - 2.0 ) / 6.0 ) discard;
+    sh.fragmentShader = 'varying vec3 vTW; varying float vTH, vTR; uniform vec3 uAmb;\n' + SKY_GLSL + sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb = scatter( gl_FragColor.rgb, vTW, fogNear, fogFar );').replace('#include <map_fragment>', `#include <map_fragment>
       { vec3 V = normalize( cameraPosition - vTW ); float bk = pow( max( 0.0, dot( V, -uSunDir ) ), 4.0 ); vec3 alb = diffuseColor.rgb; float sd = 0.5 + 0.5 * dot( normalize( V.xz + 0.0001 ), normalize( uSunDir.xz ) );
         diffuseColor.rgb = alb * mix( vec3( 0.80, 0.80, 0.78 ), vec3( 1.10, 0.92, 0.72 ), vTR ) * ( uAmb * 1.5 + uSunCol * ( 0.10 + 0.24 * sd ) * ( 0.35 + 0.65 * vTH ) + uGFlash * 0.4 ) * mix( 0.42, 1.12, smoothstep( 0.0, 0.75, vTH ) ) + alb * vec3( 0.95, 1.2, 0.35 ) * uSunCol * bk * 0.55; }`); };
-    m.customProgramCacheKey = () => 'tree4' + !!top; m.needsUpdate = true; return m; };
+    m.customProgramCacheKey = () => 'tree3'; m.needsUpdate = true; return m; };
   return G;
 }
