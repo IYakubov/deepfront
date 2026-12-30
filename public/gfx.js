@@ -28,16 +28,16 @@ export const LITE = GPU.lite;
 
 // ── the look of each map. az / el: where the sun stands (the same as in the baked sky); k: sky brightness ──
 const LOOK = {
-  valley: { az: 52, el: 34, k: 0.50, sun: [3.7, 0xffeccf], hemi: [0.18, 0xbfd4ea, 0x5a5a40], fog: 0xaebcc6, near: 420, far: 3100, gnd: [0.17, 0.17, 0.10], vol: [1.0, 0xffe2b4, 0.0016], disc: 60,
-            atm: [1.0, 0.00010, 110], cl: [0.42, 620, 980, 1.0], wave: 1.25, grade: { exp: 0.98, con: 1.06, sat: 1.1, shadow: [0.97, 1.0, 1.05], high: [1.04, 1.01, 0.95], vig: 0.28 }, tree: 0xd2d4c0, motes: [0xfff2cc, 0.05, 0.25, 0.5], dust: 0x8f8264 },
-  ice:    { az: 52, el: 21, k: 0.46, sun: [3.0, 0xffe6cc], hemi: [0.2, 0xbdd2ee, 0x8a98ac], fog: 0xb4c3d2, near: 320, far: 2800, gnd: [0.5, 0.54, 0.6], vol: [0.9, 0xffe0c0, 0.0018], disc: 45,
-            atm: [1.0, 0.00013, 130], cl: [0.46, 640, 960, 0.9], wave: 1.15, grade: { exp: 0.86, con: 1.08, sat: 1.0, shadow: [0.93, 0.99, 1.1], high: [1.04, 1.01, 0.97], vig: 0.3 }, tree: 0xc2ccd2, motes: [0xffffff, 0.07, 1.1, 0.9], dust: 0xe6edf4 },
+  valley: { az: 52, el: 34, k: 0.60, sun: [1.7, 0xfff4e6], hemi: [0.62, 0xd2dae2, 0x5a5a48], fog: 0xa9b3bb, near: 420, far: 3100, gnd: [0.17, 0.17, 0.10], vol: [0.22, 0xf4ece0, 0.0016], disc: 0, amb: 0.8,
+            atm: [0.35, 0.00010, 110], cl: [0.42, 620, 980, 1.0], wave: 1.25, grade: { exp: 1.10, con: 1.06, sat: 1.1, shadow: [0.97, 1.0, 1.05], high: [1.04, 1.01, 0.95], vig: 0.28 }, tree: 0xd2d4c0, motes: [0xfff2cc, 0.05, 0.25, 0.5], dust: 0x8f8264 },
+  ice:    { az: 52, el: 21, k: 0.56, sun: [1.5, 0xfff2e6], hemi: [0.5, 0xccd8e6, 0x8a98ac], fog: 0xaebac6, near: 320, far: 2800, gnd: [0.5, 0.54, 0.6], vol: [0.2, 0xf0ece8, 0.0018], disc: 0, amb: 0.75,
+            atm: [0.35, 0.00013, 130], cl: [0.46, 640, 960, 0.9], wave: 1.15, grade: { exp: 0.96, con: 1.08, sat: 1.0, shadow: [0.93, 0.99, 1.1], high: [1.04, 1.01, 0.97], vig: 0.3 }, tree: 0xc2ccd2, motes: [0xffffff, 0.07, 1.1, 0.9], dust: 0xe6edf4 },
   storm:  { az: 52, el: 42, k: 1.7, sun: [0.75, 0x9db8e0], hemi: [1.0, 0x7a90ae, 0x20262e], fog: 0x18212b, near: 60, far: 940, gnd: [0.012, 0.014, 0.018], vol: [0.25, 0x8fb0e0, 0.004], disc: 0,
             atm: [0.25, 0.0006, 80], cl: [0.74, 520, 980, 1.6], wave: 2.3, grade: { exp: 2.2, con: 1.0, sat: 0.9, shadow: [0.92, 1.0, 1.12], high: [1.0, 1.0, 1.03], vig: 0.42 }, tree: 0xb8c8c2, motes: null, dust: 0x3a4148 },
-  canyon: { az: 52, el: 40, k: 0.52, sun: [3.9, 0xfff0d6], hemi: [0.16, 0xc6d4e6, 0x8a5a38], fog: 0xc6b9a4, near: 480, far: 3700, gnd: [0.34, 0.22, 0.12], vol: [0.9, 0xffe0b0, 0.0014], disc: 70,
-            atm: [0.8, 0.00009, 90], cl: [0.24, 700, 1050, 0.9], wave: 0, grade: { exp: 0.84, con: 1.1, sat: 1.05, shadow: [1.0, 0.99, 1.03], high: [1.04, 1.0, 0.94], vig: 0.3 }, tree: 0xc9b98c, motes: [0xf0d2a0, 0.05, 0.5, 2.4], dust: 0xc9a472 },
-  ruins:  { az: 52, el: 27, k: 0.70, sun: [2.7, 0xffdcb0], hemi: [0.2, 0xb8bcc4, 0x5a5146], fog: 0xa39a8c, near: 220, far: 2300, gnd: [0.16, 0.145, 0.12], vol: [1.05, 0xffd6a0, 0.0022], disc: 10,
-            atm: [0.35, 0.00030, 45], cl: [0.36, 620, 900, 0.8], wave: 0, grade: { exp: 0.92, con: 1.16, sat: 0.95, shadow: [0.97, 1.0, 1.04], high: [1.06, 1.01, 0.92], vig: 0.36 }, tree: 0xb8b4a4, motes: [0xd8cfc0, 0.055, 0.35, 0.9], dust: 0x8a8070 },
+  canyon: { az: 52, el: 40, k: 0.60, sun: [1.9, 0xfff4e4], hemi: [0.55, 0xd4d8de, 0x8a6244], fog: 0xb8b0a2, near: 480, far: 3700, gnd: [0.34, 0.22, 0.12], vol: [0.2, 0xf2e6d4, 0.0014], disc: 0, amb: 0.75,
+            atm: [0.3, 0.00009, 90], cl: [0.24, 700, 1050, 0.9], wave: 0, grade: { exp: 0.88, con: 1.1, sat: 1.05, shadow: [1.0, 0.99, 1.03], high: [1.04, 1.0, 0.94], vig: 0.3 }, tree: 0xc9b98c, motes: [0xf0d2a0, 0.05, 0.5, 2.4], dust: 0xc9a472 },
+  ruins:  { az: 52, el: 27, k: 0.80, sun: [1.4, 0xffeed8], hemi: [0.55, 0xc4c6ca, 0x5a5146], fog: 0xa39a8c, near: 220, far: 2300, gnd: [0.16, 0.145, 0.12], vol: [0.25, 0xeee0cc, 0.0022], disc: 0, amb: 0.75,
+            atm: [0.2, 0.00030, 45], cl: [0.36, 620, 900, 0.8], wave: 0, grade: { exp: 1.10, con: 1.16, sat: 0.95, shadow: [0.97, 1.0, 1.04], high: [1.06, 1.01, 0.92], vig: 0.36 }, tree: 0xb8b4a4, motes: [0xd8cfc0, 0.055, 0.35, 0.9], dust: 0x8a8070 },
 };
 const SKY_S = { storm: 8 };           // the baked pictures hold x·S/(1+x·S), gamma 2.2
 
@@ -595,7 +595,7 @@ export function createGfx({ renderer, scene, camera, sun, hemi, SKY, SUN_DIR, MO
     sun.color.set(L.sun[1]); sun.intensity = L.sun[0]; hemi.intensity = L.hemi[0]; hemi.color.set(L.hemi[1]); hemi.groundColor.set(L.hemi[2]);
     U.uSunCol.value.set(sun.color.r, sun.color.g, sun.color.b).multiplyScalar(L.sun[0]);
     U.uSkyK.value = L.k; U.uSkyS.value = SKY_S[id] || 1; U.uDisc.value = L.disc; U.uGWet.value = id === 'storm' ? 1 : 0; U.uGFlash.value = 0;
-    U.uAmb.value.set(SKY.r, SKY.g, SKY.b).multiplyScalar(id === 'storm' ? 1.2 : 0.5); envGnd.value.set(...L.gnd);
+    U.uAmb.value.set(SKY.r, SKY.g, SKY.b).multiplyScalar(id === 'storm' ? 1.2 : L.amb); envGnd.value.set(...L.gnd);
     U.uAtm.value.set(...L.atm); U.uCl.value.set(...L.cl); U.uWave.value = L.wave;
     particles.dust = L.dust; setMotes(); applyGrade();
     sky(id).then(t => { if (t && mapId === id) { U.uSky.value = t; bakeEnv(); } });
